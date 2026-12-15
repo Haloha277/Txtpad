@@ -119,9 +119,16 @@ class TxtPadMcpServer(
             val query = request.arguments?.get("query")?.jsonPrimitive?.content.orEmpty()
             if (query.isBlank()) return@addTool textResult("Search query cannot be empty.", true)
             val docs = repository.documentsFlow.first()
-            val matches = docs.filter { doc ->
-                doc.fullFileName.contains(query, ignoreCase = true) ||
-                    (!doc.isLocked && (doc.contentPreview.contains(query, true) || doc.localDraftContent.contains(query, true)))
+            val matches = mutableListOf<com.example.domain.model.TxtDocument>()
+            for (doc in docs) {
+                if (doc.fullFileName.contains(query, ignoreCase = true)) {
+                    matches += doc
+                    continue
+                }
+                if (doc.isLocked) continue
+                val contentMatches = repository.loadDocumentContent(doc.id).getOrNull()
+                    ?.content?.contains(query, ignoreCase = true) == true
+                if (contentMatches) matches += doc
             }
             textResult(matches.joinToString(prefix = "[", postfix = "]") {
                 """{"id":${quote(it.id)},"name":${quote(it.fullFileName)},"locked":${it.isLocked}}"""
