@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle shadow behind document card -->
+    <path
+        android:fillColor="#261B2158"
+        android:pathData="M34,27 C31.8,27 30,28.8 30,31 L30,81 C30,83.2 31.8,85 34,85 L74,85 C76.2,85 78,83.2 78,81 L78,43 L62,27 Z" />
+    <!-- Main white document sheet inside 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,25 C31.8,25 30,26.8 30,29 L30,79 C30,81.2 31.8,83 34,83 L74,83 C76.2,83 78,81.2 78,79 L78,41 L62,25 Z" />
+    <!-- Folded corner accent -->
+    <path
+        android:fillColor="#FFB6E0FF"
+        android:pathData="M62,25 L62,37 C62,39.2 63.8,41 66,41 L78,41 Z" />
+    <!-- Yellow pastel badge header line -->
+    <path
+        android:fillColor="#FFFCE6A2"
+        android:pathData="M38,37 L55,37 C56.1,37 57,37.9 57,39 L57,41 C57,42.1 56.1,43 55,43 L38,43 C36.9,43 36,42.1 36,41 L36,39 C36,37.9 36.9,37 38,37 Z" />
+    <!-- Text line 1 -->
+    <path
+        android:fillColor="#FF1B2158"
+        android:pathData="M38,49 L68,49 C69.1,49 70,49.9 70,51 C70,52.1 69.1,53 68,53 L38,53 C36.9,53 36,52.1 36,51 C36,49.9 36.9,49 38,49 Z" />
+    <!-- Text line 2 -->
+    <path
+        android:fillColor="#FF1D8CF8"
+        android:pathData="M38,58 L64,58 C65.1,58 66,58.9 66,60 C66,61.1 65.1,62 64,62 L38,62 C36.9,62 36,61.1 36,60 C36,58.9 36.9,58 38,58 Z" />
+    <!-- Text line 3 -->
+    <path
+        android:fillColor="#FFA8DBFF"
+        android:pathData="M38,67 L56,67 C57.1,67 58,67.9 58,69 C58,70.1 57.1,71 56,71 L38,71 C36.9,71 36,70.1 36,69 C36,67.9 36.9,67 38,67 Z" />
+    <!-- Purple pastel pen/cursor dot -->
+    <path
+        android:fillColor="#FFC8B8FA"
+        android:pathData="M65,69a4,4 0 1,0 8,0a4,4 0 1,0 -8,0" />
+</vector>

@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">TxtPad</string>
+    <string name="app_subtitle">Notepad &amp; Editor TXT</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_recent">Recent</string>
+    <string name="nav_favorites">Favorites</string>
+    <string name="nav_folders">Folders</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_new_txt">New TXT</string>
+    <string name="action_new_folder">New Folder</string>
+    <string name="action_import_txt">Import TXT</string>
+    <string name="action_save">Save</string>
+    <string name="action_search">Search</string>
+    <string name="action_back">Back</string>
+    <string name="action_more">More options</string>
+    <string name="status_saving">Saving…</string>
+    <string name="status_saved">Saved</string>
+    <string name="status_draft">Local draft</string>
+    <string name="status_error">Save error</string>
+    <string name="locked_preview_hidden">Locked document — authenticate to view content</string>
+    <string name="plain_export_warning">External TXT files are stored as unencrypted plain text so other apps and file managers can read them. Locked internal copies remain encrypted with AES-256-GCM inside TxtPad.</string>
+</resources>

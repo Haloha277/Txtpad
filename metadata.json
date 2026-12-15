@@ -1,0 +1,6 @@
+{
+  "name": "TxtPad",
+  "description": "Offline-first plain-text (.txt) editor and file manager with Android Storage Access Framework integration, autosave, folders, tags, backup/restore, and AES-GCM document locking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
