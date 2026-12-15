@@ -7,6 +7,7 @@ import com.example.data.repository.TxtPadRepository
 import com.example.security.KeystoreCryptoManager
 import com.example.storage.SafStorageManager
 import com.example.work.DraftCleanupWorker
+import com.example.mcp.TxtPadMcpServer
 
 class AppContainer(application: Application) {
     val database: TxtPadDatabase by lazy { TxtPadDatabase.create(application) }
@@ -23,6 +24,7 @@ class AppContainer(application: Application) {
             cryptoManager = cryptoManager
         )
     }
+    val mcpServer: TxtPadMcpServer by lazy { TxtPadMcpServer(repository) }
 }
 
 class TxtPadApplication : Application() {
