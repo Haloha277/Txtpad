@@ -4,6 +4,7 @@ import com.example.data.repository.TxtPadRepository
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.response.respond
+import io.ktor.server.request.path
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.cio.CIO
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -34,6 +35,7 @@ class TxtPadMcpServer(
 ) {
     private var engine: io.ktor.server.engine.EmbeddedServer<*, *>? = null
     private var accessToken: String? = null
+    @Volatile private var writeAccessEnabled: Boolean = false
 
     @Synchronized
     fun start(): String {
@@ -61,10 +63,15 @@ class TxtPadMcpServer(
         engine?.stop(gracePeriodMillis = 500, timeoutMillis = 1500)
         engine = null
         accessToken = null
+        writeAccessEnabled = false
     }
 
     @Synchronized
     fun isRunning(): Boolean = engine != null
+
+    fun setWriteAccessEnabled(enabled: Boolean) { writeAccessEnabled = enabled }
+
+    fun isWriteAccessEnabled(): Boolean = writeAccessEnabled
 
     @Synchronized
     fun getAccessToken(): String? = accessToken
@@ -90,7 +97,7 @@ class TxtPadMcpServer(
         server.addTool(
             name = "list_documents",
             description = "List TxtPad documents. Locked documents are listed with metadata only.",
-            inputSchema = ToolSchema()
+            inputSchema = ToolSchema(properties = buildJsonObject {})
         ) {
             val docs = repository.documentsFlow.first()
             val json = docs.joinToString(prefix = "[", postfix = "]") { doc ->
@@ -152,6 +159,7 @@ class TxtPadMcpServer(
                 required = listOf("title")
             )
         ) { request ->
+            if (!writeAccessEnabled) return@addTool textResult("Write access is disabled. Enable Read & Write in TxtPad MCP settings first.", true)
             val title = request.params.arguments?.get("title")?.jsonPrimitive?.content.orEmpty()
             val content = request.params.arguments?.get("content")?.jsonPrimitive?.content.orEmpty()
             if (title.isBlank()) return@addTool textResult("Document title cannot be empty.", true)
@@ -170,6 +178,7 @@ class TxtPadMcpServer(
                 required = listOf("document_id", "content")
             )
         ) { request ->
+            if (!writeAccessEnabled) return@addTool textResult("Write access is disabled. Enable Read & Write in TxtPad MCP settings first.", true)
             val id = request.params.arguments?.get("document_id")?.jsonPrimitive?.content.orEmpty()
             val content = request.params.arguments?.get("content")?.jsonPrimitive?.content
                 ?: return@addTool textResult("Missing content.", true)
@@ -194,6 +203,7 @@ class TxtPadMcpServer(
                 required = listOf("document_id", "text")
             )
         ) { request ->
+            if (!writeAccessEnabled) return@addTool textResult("Write access is disabled. Enable Read & Write in TxtPad MCP settings first.", true)
             val id = request.params.arguments?.get("document_id")?.jsonPrimitive?.content.orEmpty()
             val addition = request.params.arguments?.get("text")?.jsonPrimitive?.content
                 ?: return@addTool textResult("Missing text.", true)
@@ -221,6 +231,7 @@ class TxtPadMcpServer(
                 required = listOf("document_id", "new_title")
             )
         ) { request ->
+            if (!writeAccessEnabled) return@addTool textResult("Write access is disabled. Enable Read & Write in TxtPad MCP settings first.", true)
             val id = request.params.arguments?.get("document_id")?.jsonPrimitive?.content.orEmpty()
             val title = request.params.arguments?.get("new_title")?.jsonPrimitive?.content.orEmpty()
             val doc = repository.getDocument(id)
