@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +20,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -56,6 +62,7 @@ import com.example.presentation.screens.SettingsScreen
 import com.example.presentation.screens.SplashScreen
 import com.example.presentation.screens.StorageManagementScreen
 import com.example.presentation.screens.ThemeCustomizationScreen
+import com.example.mcp.RemoteMcpForegroundService
 import com.example.presentation.viewmodel.EditorViewModel
 import com.example.presentation.viewmodel.MainViewModel
 import com.example.ui.theme.TxtPadTheme
@@ -145,6 +152,7 @@ private fun TxtPadRootApp(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val documents by mainViewModel.documents.collectAsStateWithLifecycle()
@@ -160,6 +168,30 @@ private fun TxtPadRootApp(
     var remoteGatewayUrl by remember { mutableStateOf("https://txtpad-remote-mcp-production.up.railway.app") }
     var remoteMcpConnected by remember { mutableStateOf(appContainer.remoteMcpRelay.isConnected()) }
     var remoteMcpPaired by remember { mutableStateOf(appContainer.remoteMcpRelay.isPaired()) }
+
+    DisposableEffect(context, appContainer) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != RemoteMcpForegroundService.ACTION_STATUS) return
+                remoteMcpConnected = intent.getBooleanExtra(RemoteMcpForegroundService.EXTRA_CONNECTED, false)
+                mcpRunning = intent.getBooleanExtra(RemoteMcpForegroundService.EXTRA_LOCAL_RUNNING, false)
+                if (mcpRunning) {
+                    mcpEndpoint = appContainer.mcpServer.endpoint()
+                    mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
+                } else {
+                    mcpEndpoint = ""
+                    mcpToken = ""
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(RemoteMcpForegroundService.ACTION_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
 
     // SAF Activity Launchers
     var pendingExportDocId by remember { mutableStateOf<String?>(null) }
@@ -734,17 +766,12 @@ private fun TxtPadRootApp(
                                         onSuccess = {
                                             remoteMcpPaired = true
                                             try {
-                                                if (!mcpRunning) {
-                                                    mcpEndpoint = appContainer.mcpServer.start()
-                                                    mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
-                                                    mcpRunning = true
-                                                }
-                                                appContainer.remoteMcpRelay.connect(mcpEndpoint, mcpToken) { connected ->
-                                                    remoteMcpConnected = connected
-                                                }
-                                                snackbarHostState.showSnackbar("TxtPad paired. Connecting securely…")
+                                                context.startForegroundService(
+                                                    Intent(context, RemoteMcpForegroundService::class.java)
+                                                )
+                                                snackbarHostState.showSnackbar("TxtPad paired. Background connection is starting…")
                                             } catch (error: Exception) {
-                                                snackbarHostState.showSnackbar(error.message ?: "Paired, but relay could not start.")
+                                                snackbarHostState.showSnackbar(error.message ?: "Paired, but background service could not start.")
                                             }
                                         },
                                         onFailure = { snackbarHostState.showSnackbar(it.message ?: "Pairing failed.") }
@@ -753,18 +780,18 @@ private fun TxtPadRootApp(
                             },
                             onToggleRemoteMcp = {
                                 if (remoteMcpConnected) {
-                                    appContainer.remoteMcpRelay.disconnect()
+                                    context.startService(
+                                        Intent(context, RemoteMcpForegroundService::class.java)
+                                            .setAction(RemoteMcpForegroundService.ACTION_STOP)
+                                    )
                                     remoteMcpConnected = false
                                 } else {
                                     try {
-                                        if (!mcpRunning) {
-                                            mcpEndpoint = appContainer.mcpServer.start()
-                                            mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
-                                            mcpRunning = true
-                                        }
-                                        appContainer.remoteMcpRelay.connect(mcpEndpoint, mcpToken) { isConnected -> remoteMcpConnected = isConnected }
+                                        context.startForegroundService(
+                                            Intent(context, RemoteMcpForegroundService::class.java)
+                                        )
                                     } catch (error: Exception) {
-                                        scope.launch { snackbarHostState.showSnackbar(error.message ?: "Unable to connect remote relay.") }
+                                        scope.launch { snackbarHostState.showSnackbar(error.message ?: "Unable to start background relay.") }
                                     }
                                 }
                             },
@@ -773,6 +800,10 @@ private fun TxtPadRootApp(
                                     val result = appContainer.remoteMcpRelay.unpair(remoteGatewayUrl)
                                     result.fold(
                                         onSuccess = {
+                                            context.startService(
+                                                Intent(context, RemoteMcpForegroundService::class.java)
+                                                    .setAction(RemoteMcpForegroundService.ACTION_STOP)
+                                            )
                                             remoteMcpPaired = false
                                             remoteMcpConnected = false
                                             snackbarHostState.showSnackbar("This device was revoked and unpaired.")
