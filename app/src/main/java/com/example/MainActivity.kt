@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +20,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -56,6 +62,7 @@ import com.example.presentation.screens.SettingsScreen
 import com.example.presentation.screens.SplashScreen
 import com.example.presentation.screens.StorageManagementScreen
 import com.example.presentation.screens.ThemeCustomizationScreen
+import com.example.mcp.RemoteMcpForegroundService
 import com.example.presentation.viewmodel.EditorViewModel
 import com.example.presentation.viewmodel.MainViewModel
 import com.example.ui.theme.TxtPadTheme
@@ -145,6 +152,28 @@ private fun TxtPadRootApp(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    var notificationPermissionRequested by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                if (granted) "Notification permission granted. Tap Pair & connect again."
+                else "Permission denied. You can still connect, but Android may hide the service notification."
+            )
+        }
+    }
+    fun ensureNotificationPermissionBeforeConnect(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            notificationPermissionRequested
+        ) return true
+        notificationPermissionRequested = true
+        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        return false
+    }
 
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val documents by mainViewModel.documents.collectAsStateWithLifecycle()
@@ -157,6 +186,33 @@ private fun TxtPadRootApp(
     var mcpEndpoint by remember { mutableStateOf("") }
     var mcpToken by remember { mutableStateOf("") }
     var mcpWriteAccess by remember { mutableStateOf(appContainer.mcpServer.isWriteAccessEnabled()) }
+    var remoteGatewayUrl by remember { mutableStateOf("https://txtpad-remote-mcp-production.up.railway.app") }
+    var remoteMcpConnected by remember { mutableStateOf(appContainer.remoteMcpRelay.isConnected()) }
+    var remoteMcpPaired by remember { mutableStateOf(appContainer.remoteMcpRelay.isPaired()) }
+
+    DisposableEffect(context, appContainer) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != RemoteMcpForegroundService.ACTION_STATUS) return
+                remoteMcpConnected = intent.getBooleanExtra(RemoteMcpForegroundService.EXTRA_CONNECTED, false)
+                mcpRunning = intent.getBooleanExtra(RemoteMcpForegroundService.EXTRA_LOCAL_RUNNING, false)
+                if (mcpRunning) {
+                    mcpEndpoint = appContainer.mcpServer.endpoint()
+                    mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
+                } else {
+                    mcpEndpoint = ""
+                    mcpToken = ""
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(RemoteMcpForegroundService.ACTION_STATUS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
 
     // SAF Activity Launchers
     var pendingExportDocId by remember { mutableStateOf<String?>(null) }
@@ -719,8 +775,66 @@ private fun TxtPadRootApp(
                             onToggleMcpWriteAccess = { enabled ->
                                 appContainer.mcpServer.setWriteAccessEnabled(enabled)
                                 mcpWriteAccess = enabled
-                            }
-                        )
+                            },
+                            remoteMcpConnected = remoteMcpConnected,
+                            remoteMcpPaired = remoteMcpPaired,
+                            remoteGatewayUrl = remoteGatewayUrl,
+                            onRemoteGatewayUrlChange = { remoteGatewayUrl = it },
+                            onPairRemoteMcp = {
+                                if (!ensureNotificationPermissionBeforeConnect()) return@SettingsScreen
+                                scope.launch {
+                                    val result = appContainer.remoteMcpRelay.pair(remoteGatewayUrl)
+                                    result.fold(
+                                        onSuccess = {
+                                            remoteMcpPaired = true
+                                            try {
+                                                context.startForegroundService(
+                                                    Intent(context, RemoteMcpForegroundService::class.java)
+                                                )
+                                                snackbarHostState.showSnackbar("TxtPad paired. Background connection is starting…")
+                                            } catch (error: Exception) {
+                                                snackbarHostState.showSnackbar(error.message ?: "Paired, but background service could not start.")
+                                            }
+                                        },
+                                        onFailure = { snackbarHostState.showSnackbar(it.message ?: "Pairing failed.") }
+                                    )
+                                }
+                            },
+                            onToggleRemoteMcp = {
+                                if (!remoteMcpConnected && !ensureNotificationPermissionBeforeConnect()) return@SettingsScreen
+                                if (remoteMcpConnected) {
+                                    context.startService(
+                                        Intent(context, RemoteMcpForegroundService::class.java)
+                                            .setAction(RemoteMcpForegroundService.ACTION_STOP)
+                                    )
+                                    remoteMcpConnected = false
+                                } else {
+                                    try {
+                                        context.startForegroundService(
+                                            Intent(context, RemoteMcpForegroundService::class.java)
+                                        )
+                                    } catch (error: Exception) {
+                                        scope.launch { snackbarHostState.showSnackbar(error.message ?: "Unable to start background relay.") }
+                                    }
+                                }
+                            },
+                            onUnpairRemoteMcp = {
+                                scope.launch {
+                                    val result = appContainer.remoteMcpRelay.unpair(remoteGatewayUrl)
+                                    result.fold(
+                                        onSuccess = {
+                                            context.startService(
+                                                Intent(context, RemoteMcpForegroundService::class.java)
+                                                    .setAction(RemoteMcpForegroundService.ACTION_STOP)
+                                            )
+                                            remoteMcpPaired = false
+                                            remoteMcpConnected = false
+                                            snackbarHostState.showSnackbar("This device was revoked and unpaired.")
+                                        },
+                                        onFailure = { snackbarHostState.showSnackbar(it.message ?: "Unable to revoke device.") }
+                                    )
+                                }
+                            }                        )
                     }
 
                     composable<TxtPadRoute.ThemeCustomization> {

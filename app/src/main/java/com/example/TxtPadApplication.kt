@@ -25,6 +25,7 @@ class AppContainer(application: Application) {
         )
     }
     val mcpServer: TxtPadMcpServer by lazy { TxtPadMcpServer(repository) }
+    val remoteMcpRelay: com.example.mcp.RemoteMcpRelay by lazy { com.example.mcp.RemoteMcpRelay(application) }
 }
 
 class TxtPadApplication : Application() {

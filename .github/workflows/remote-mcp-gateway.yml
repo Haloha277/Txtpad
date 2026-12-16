@@ -1,0 +1,33 @@
+name: Remote MCP Gateway CI
+
+on:
+  push:
+    branches: [feature/mcp-hybrid-remote]
+    paths:
+      - "remote-gateway/**"
+      - ".github/workflows/remote-mcp-gateway.yml"
+  pull_request:
+    paths:
+      - "remote-gateway/**"
+      - ".github/workflows/remote-mcp-gateway.yml"
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: remote-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - name: Smoke test live gateway
+        if: github.event_name == 'push'
+        run: |
+          curl --fail --silent --show-error --retry 18 --retry-delay 5 --retry-all-errors https://txtpad-remote-mcp-production.up.railway.app/healthz
+          curl --fail --silent --show-error --retry 18 --retry-delay 5 --retry-all-errors https://txtpad-remote-mcp-production.up.railway.app/.well-known/oauth-authorization-server
+          curl --fail --silent --show-error --retry 18 --retry-delay 5 --retry-all-errors https://txtpad-remote-mcp-production.up.railway.app/.well-known/oauth-protected-resource

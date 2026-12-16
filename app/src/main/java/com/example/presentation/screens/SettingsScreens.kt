@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -80,7 +81,14 @@ fun SettingsScreen(
     mcpToken: String,
     mcpWriteAccess: Boolean,
     onToggleMcpServer: () -> Unit,
-    onToggleMcpWriteAccess: (Boolean) -> Unit
+    onToggleMcpWriteAccess: (Boolean) -> Unit,
+    remoteMcpConnected: Boolean,
+    remoteMcpPaired: Boolean,
+    remoteGatewayUrl: String,
+    onRemoteGatewayUrlChange: (String) -> Unit,
+    onPairRemoteMcp: () -> Unit,
+    onToggleRemoteMcp: () -> Unit,
+    onUnpairRemoteMcp: () -> Unit
 ) {
     val colors = LocalTxtPadColors.current
     PastelScreenBackdrop {
@@ -196,6 +204,26 @@ fun SettingsScreen(
             item {
                 SettingsGroupCard(title = "AI Integration · MCP") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Universal Remote Connection", fontWeight = FontWeight.SemiBold, color = colors.primaryText)
+                        Text(
+                            if (remoteMcpConnected) "Connected to the secure gateway" else "Pair this device to let remote MCP clients reach TxtPad without opening a port on your phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryText
+                        )
+                        OutlinedTextField(
+                            value = remoteGatewayUrl,
+                            onValueChange = onRemoteGatewayUrlChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Gateway HTTPS URL") },
+                            placeholder = { Text("https://your-gateway.example") },
+                            singleLine = true
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = onPairRemoteMcp, enabled = !remoteMcpPaired) { Text(if (remoteMcpPaired) "Paired" else "Pair & connect") }
+                            OutlinedButton(onClick = onToggleRemoteMcp, enabled = remoteMcpPaired) { Text(if (remoteMcpConnected) "Disconnect" else "Connect relay") }
+                            if (remoteMcpPaired) OutlinedButton(onClick = onUnpairRemoteMcp) { Text("Unpair") }
+                        }
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
                         Text(
                             "Connect compatible AI clients to your TxtPad documents through the Model Context Protocol.",
                             style = MaterialTheme.typography.bodySmall,
@@ -231,7 +259,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            "Security: this first release binds to 127.0.0.1 only. Remote and local-network access are intentionally disabled until an encrypted gateway is implemented.",
+                            "Background connection: Android runs an ongoing foreground service with a persistent notification and automatic reconnect. You can lock the screen or leave TxtPad; Android may still stop services under extreme battery or system restrictions. The phone makes an outbound encrypted WSS connection, no public port is opened, and documents stay on this device. Unpair revokes this device at the gateway.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.secondaryText
                         )
