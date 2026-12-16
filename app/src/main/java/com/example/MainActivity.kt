@@ -751,8 +751,7 @@ private fun TxtPadRootApp(
                                             mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
                                             mcpRunning = true
                                         }
-                                        appContainer.remoteMcpRelay.connect(mcpEndpoint, mcpToken)
-                                        remoteMcpConnected = true
+                                        appContainer.remoteMcpRelay.connect(mcpEndpoint, mcpToken) { isConnected -> remoteMcpConnected = isConnected }
                                     } catch (error: Exception) {
                                         scope.launch { snackbarHostState.showSnackbar(error.message ?: "Unable to connect remote relay.") }
                                     }
