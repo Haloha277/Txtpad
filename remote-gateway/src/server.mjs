@@ -194,6 +194,12 @@ const server = http.createServer(async (req, res) => {
     } catch (e) { return json(res, 400, { error: e.message }); }
   }
 
+  if (url.pathname === "/mcp" && req.method === "GET") {
+    res.writeHead(405, { allow: "POST", "cache-control": "no-store" }); return res.end();
+  }
+  if (url.pathname === "/mcp" && req.method === "DELETE") {
+    res.writeHead(405, { allow: "POST", "cache-control": "no-store" }); return res.end();
+  }
   if (url.pathname === "/mcp" && req.method === "POST") {
     const client = getClient(req);
     if (!client) return json(res, 401, { error: "unauthorized" }, { "www-authenticate": 'Bearer resource_metadata="' + PUBLIC_BASE_URL + '/.well-known/oauth-protected-resource"' });
@@ -201,8 +207,15 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readBody(req);
       if (body.jsonrpc !== "2.0" || typeof body.method !== "string") return json(res, 400, { error: "invalid_jsonrpc" });
+      const supportedVersions = ["2025-03-26", "2025-06-18"];
+      if (body.method !== "initialize" && !supportedVersions.includes(String(req.headers["mcp-protocol-version"] || ""))) {
+        return json(res, 400, { error: "missing_or_unsupported_protocol_version" });
+      }
       if (body.method === "notifications/initialized" || body.method.startsWith("notifications/")) return res.writeHead(202).end();
-      if (body.method === "initialize") return json(res, 200, { jsonrpc: "2.0", id: body.id, result: { protocolVersion: body.params?.protocolVersion || "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "TxtPad Remote MCP", version: "0.1.0" } } });
+      if (body.method === "initialize") {
+        const protocolVersion = supportedVersions.includes(body.params?.protocolVersion) ? body.params.protocolVersion : "2025-03-26";
+        return json(res, 200, { jsonrpc: "2.0", id: body.id, result: { protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "TxtPad Remote MCP", version: "0.1.0" } } }, { "MCP-Protocol-Version": protocolVersion });
+      }
       if (body.method === "ping") return json(res, 200, { jsonrpc: "2.0", id: body.id, result: {} });
       if (body.method === "tools/list") return json(res, 200, { jsonrpc: "2.0", id: body.id, result: { tools } });
       if (body.method === "tools/call") {
