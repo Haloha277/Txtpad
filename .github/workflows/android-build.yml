@@ -22,11 +22,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK tools
+        uses: android-actions/setup-android@v4
         with:
-          cmdline-tools-version: latest
-          packages: platform-tools platforms;android-36-ext1 build-tools;36.0.0
+          packages: ''
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --channel=3 "platform-tools" "platforms;android-36-ext1" "build-tools;36.0.0"
 
       - name: Create local debug keystore for CI
         run: |
