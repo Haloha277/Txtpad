@@ -15,6 +15,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import android.os.Handler
+import android.os.Looper
 
 /** Outbound-only WSS relay. Android never opens a public listening port. */
 class RemoteMcpRelay(context: Context) {
@@ -25,6 +27,11 @@ class RemoteMcpRelay(context: Context) {
     @Volatile private var localToken = ""
     @Volatile private var localSessionId: String? = null
     @Volatile private var connected = false
+    @Volatile private var relayEnabled = false
+    @Volatile private var reconnectAttempt = 0
+    @Volatile private var statusCallback: (Boolean) -> Unit = {}
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+    private var reconnectTask: Runnable? = null
 
     fun isConnected() = connected
     fun isPaired() = SecretStore(prefs).load() != null
@@ -56,11 +63,29 @@ class RemoteMcpRelay(context: Context) {
         localEndpoint = endpoint
         localToken = token
         localSessionId = null
+        statusCallback = onStatus
+        relayEnabled = true
+        reconnectAttempt = 0
+        connectSocket(stored)
+    }
+
+    @Synchronized
+    private fun connectSocket(stored: StoredDevice) {
+        if (!relayEnabled) return
+        reconnectTask?.let(reconnectHandler::removeCallbacks)
+        reconnectTask = null
         socket?.cancel()
-        val request = Request.Builder().url(stored.relayUrl).header("Authorization", "Bearer " + stored.token).build()
-        socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { connected = true; onStatus(true) }
+        val request = Request.Builder().url(stored.relayUrl)
+            .header("Authorization", "Bearer " + stored.token).build()
+        val newSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (socket !== webSocket || !relayEnabled) return
+                reconnectAttempt = 0
+                connected = true
+                statusCallback(true)
+            }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (socket !== webSocket || !relayEnabled) return
                 try {
                     val msg = JSONObject(text)
                     if (msg.optString("type") != "tool_request") return
@@ -70,15 +95,47 @@ class RemoteMcpRelay(context: Context) {
                     webSocket.send(JSONObject().put("type", "tool_result").put("id", id).put("result", result).toString())
                 } catch (_: Exception) { }
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { connected = false; onStatus(false) }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { connected = false; onStatus(false) }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (socket !== webSocket) return
+                socket = null
+                connected = false
+                statusCallback(false)
+                scheduleReconnect(stored)
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket !== webSocket) return
+                socket = null
+                connected = false
+                statusCallback(false)
+                scheduleReconnect(stored)
+            }
         })
+        socket = newSocket
     }
 
+    @Synchronized
+    private fun scheduleReconnect(stored: StoredDevice) {
+        if (!relayEnabled || reconnectTask != null) return
+        val exponent = reconnectAttempt.coerceAtMost(5)
+        val delayMs = (2_000L shl exponent).coerceAtMost(60_000L)
+        reconnectAttempt += 1
+        val task = Runnable {
+            reconnectTask = null
+            if (relayEnabled && !connected) connectSocket(stored)
+        }
+        reconnectTask = task
+        reconnectHandler.postDelayed(task, delayMs)
+    }
+
+    @Synchronized
     fun disconnect() {
+        relayEnabled = false
+        reconnectTask?.let(reconnectHandler::removeCallbacks)
+        reconnectTask = null
         connected = false
         socket?.close(1000, "User disconnected")
         socket = null
+        statusCallback(false)
     }
 
     suspend fun unpair(gatewayHttpsUrl: String): Result<Boolean> = withContext(Dispatchers.IO) {
