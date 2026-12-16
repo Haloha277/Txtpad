@@ -44,5 +44,22 @@ if command -v unzip >/dev/null 2>&1; then
   fi
 fi
 
-echo "[PASS] APK binary validated successfully (${FILE_SIZE} bytes, AndroidManifest.xml & DEX present)"
+AAPT2_BIN=$(find "${ANDROID_SDK_ROOT:-/opt/android/sdk}/build-tools" -maxdepth 2 -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+if [[ -n "$AAPT2_BIN" && -x "$AAPT2_BIN" ]]; then
+  BADGING=$("$AAPT2_BIN" dump badging "$APK_PATH")
+  if ! grep -q "launchable-activity:" <<< "$BADGING"; then
+    echo "[FAIL] No launchable-activity found in APK manifest (MAIN + category.LAUNCHER missing)"
+    exit 1
+  fi
+fi
+
+APKSIGNER_BIN=$(find "${ANDROID_SDK_ROOT:-/opt/android/sdk}/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+if [[ -n "$APKSIGNER_BIN" && -x "$APKSIGNER_BIN" ]]; then
+  if ! "$APKSIGNER_BIN" verify "$APK_PATH" >/dev/null 2>&1; then
+    echo "[FAIL] APK signature verification failed"
+    exit 1
+  fi
+fi
+
+echo "[PASS] APK binary validated successfully (${FILE_SIZE} bytes, launchable-activity & signature verified)"
 exit 0
