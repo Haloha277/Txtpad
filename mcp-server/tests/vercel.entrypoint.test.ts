@@ -75,6 +75,9 @@ describe('Vercel Single-Function Entrypoint (api/index.ts)', () => {
       async get() {
         throw new Error('Upstash Redis HTTP 401: Unauthorized');
       },
+      async mget() {
+        throw new Error('Upstash Redis HTTP 401: Unauthorized');
+      },
       async set() {
         throw new Error('Upstash Redis HTTP 401: Unauthorized');
       },
@@ -91,6 +94,12 @@ describe('Vercel Single-Function Entrypoint (api/index.ts)', () => {
         throw new Error('Upstash Redis HTTP 401: Unauthorized');
       },
       async getList() {
+        throw new Error('Upstash Redis HTTP 401: Unauthorized');
+      },
+      async appendToQueue() {
+        throw new Error('Upstash Redis HTTP 401: Unauthorized');
+      },
+      async drainQueue() {
         throw new Error('Upstash Redis HTTP 401: Unauthorized');
       },
     };

@@ -407,6 +407,23 @@ export async function handleAuthorize(req: Request): Promise<Response> {
       </div>
     </form>
   </div>
+  <script>
+    (function () {
+      try {
+        var input = document.getElementById('user_id');
+        if (!input) return;
+        var saved = window.localStorage.getItem('txtpad_mcp_user_id');
+        if (saved && /^[A-Za-z0-9._:-]{3,64}$/.test(saved)) {
+          input.value = saved;
+        }
+        input.form && input.form.addEventListener('submit', function () {
+          if (/^[A-Za-z0-9._:-]{3,64}$/.test(input.value.trim())) {
+            window.localStorage.setItem('txtpad_mcp_user_id', input.value.trim());
+          }
+        });
+      } catch (_) {}
+    })();
+  </script>
 </body>
 </html>`;
 

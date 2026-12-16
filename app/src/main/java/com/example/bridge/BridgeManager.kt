@@ -12,11 +12,14 @@ class BridgeManager(
     val configFlow: Flow<BridgeStoredConfig> = store.configFlow
     val runtimeStatus: StateFlow<BridgeRuntimeStatus> = store.runtimeStatus
 
-    private val pollEngine = BridgePollEngine(
-        store = store,
-        apiClient = apiClient,
-        executor = executor
-    )
+    private val pollEngine: BridgePollEngine by lazy {
+        BridgePollEngine(
+            store = store,
+            apiClient = apiClient,
+            executor = executor,
+            onAuthRejected = { rePairSilently() }
+        )
+    }
 
     suspend fun getSnapshot(): BridgeStoredConfig = store.getSnapshot()
 
@@ -24,10 +27,20 @@ class BridgeManager(
         pollEngine.ensurePolling()
     }
 
+    suspend fun rePairSilently(): Boolean {
+        val snapshot = runCatching { store.getSnapshot() }.getOrNull() ?: return false
+        if (snapshot.serverUrl.isBlank() || snapshot.userId.isBlank()) return false
+        return pairDevice(snapshot.serverUrl, snapshot.userId).isSuccess
+    }
+
     suspend fun syncServiceWithStoredPreference() {
         val snapshot = runCatching { store.getSnapshot() }.getOrNull() ?: return
-        if (snapshot.bridgeEnabled && snapshot.isPaired) {
-            pollEngine.ensurePolling()
+        if (snapshot.bridgeEnabled) {
+            if (snapshot.isPaired) {
+                pollEngine.ensurePolling()
+            } else if (rePairSilently()) {
+                pollEngine.ensurePolling()
+            }
         } else {
             pollEngine.stopPolling()
             store.updateRuntimeStatus {
@@ -79,6 +92,9 @@ class BridgeManager(
                 deviceId = snapshot.deviceId,
                 deviceToken = pairRes.deviceToken
             )
+            store.updateRuntimeStatus {
+                it.copy(serverPersistenceMode = pairRes.persistence ?: it.serverPersistenceMode)
+            }
         }.onFailure { err ->
             store.updateRuntimeStatus {
                 it.copy(
@@ -95,9 +111,14 @@ class BridgeManager(
 
     suspend fun setBridgeEnabled(enabled: Boolean): Result<Unit> {
         return runCatching {
-            val snapshot = store.getSnapshot()
+            var snapshot = store.getSnapshot()
             if (enabled && !snapshot.isPaired) {
-                throw IllegalStateException("Pair this device with your MCP Server URL first.")
+                if (snapshot.serverUrl.isNotBlank() && snapshot.userId.isNotBlank()) {
+                    pairDevice(snapshot.serverUrl, snapshot.userId).getOrThrow()
+                    snapshot = store.getSnapshot()
+                } else {
+                    throw IllegalStateException("Enter your MCP Server URL first.")
+                }
             }
             store.setBridgeEnabled(enabled)
             if (enabled) {

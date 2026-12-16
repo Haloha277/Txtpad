@@ -2,12 +2,15 @@ import { getConfig } from './config.js';
 
 export interface StateStore {
   get<T>(key: string): Promise<T | null>;
+  mget<T>(keys: string[]): Promise<(T | null)[]>;
   set<T>(key: string, value: T, ttlSeconds?: number): Promise<void>;
   delete(key: string): Promise<void>;
   setIfAbsent<T>(key: string, value: T, ttlSeconds?: number): Promise<boolean>;
   increment(key: string, ttlSeconds: number): Promise<number>;
   pushToList<T>(key: string, item: T, maxLength?: number, ttlSeconds?: number): Promise<void>;
   getList<T>(key: string): Promise<T[]>;
+  appendToQueue<T>(key: string, item: T, ttlSeconds?: number): Promise<void>;
+  drainQueue<T>(key: string): Promise<T[]>;
 }
 
 export interface PersistenceDiagnostics {
@@ -27,6 +30,7 @@ interface MemoryEntry {
 export class MemoryStateStore implements StateStore {
   private readonly data = new Map<string, MemoryEntry>();
   private readonly lists = new Map<string, { items: string[]; expiresAtMs: number | null }>();
+  private readonly queues = new Map<string, { items: string[]; expiresAtMs: number | null }>();
   private readonly counters = new Map<string, { count: number; expiresAtMs: number }>();
 
   private purgeIfExpired(key: string): void {
@@ -43,6 +47,10 @@ export class MemoryStateStore implements StateStore {
     return JSON.parse(entry.serialized) as T;
   }
 
+  async mget<T>(keys: string[]): Promise<(T | null)[]> {
+    return Promise.all(keys.map((k) => this.get<T>(k)));
+  }
+
   async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
     const expiresAtMs =
       ttlSeconds && ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : null;
@@ -55,6 +63,7 @@ export class MemoryStateStore implements StateStore {
   async delete(key: string): Promise<void> {
     this.data.delete(key);
     this.lists.delete(key);
+    this.queues.delete(key);
     this.counters.delete(key);
   }
 
@@ -111,16 +120,41 @@ export class MemoryStateStore implements StateStore {
     return existing.items.map((item) => JSON.parse(item) as T);
   }
 
+  async appendToQueue<T>(key: string, item: T, ttlSeconds = 120): Promise<void> {
+    const now = Date.now();
+    const existing = this.queues.get(key);
+    const items =
+      existing && (existing.expiresAtMs === null || now < existing.expiresAtMs)
+        ? [...existing.items]
+        : [];
+    items.push(JSON.stringify(item));
+    this.queues.set(key, {
+      items,
+      expiresAtMs: ttlSeconds > 0 ? now + ttlSeconds * 1000 : null,
+    });
+  }
+
+  async drainQueue<T>(key: string): Promise<T[]> {
+    const existing = this.queues.get(key);
+    if (!existing) return [];
+    this.queues.delete(key);
+    if (existing.expiresAtMs !== null && Date.now() >= existing.expiresAtMs) {
+      return [];
+    }
+    return existing.items.map((item) => JSON.parse(item) as T);
+  }
+
   clearAll(): void {
     this.data.clear();
     this.lists.clear();
+    this.queues.clear();
     this.counters.clear();
   }
 }
 
 /**
  * Optional Upstash Redis REST adapter requiring zero extra runtime dependencies.
- * Activated automatically when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set.
+ * Uses Upstash HTTP pipelining to keep queue enqueue/drain atomic and low-latency.
  */
 export class UpstashRedisStateStore implements StateStore {
   private readonly normalizedBaseUrl: string;
@@ -140,7 +174,7 @@ export class UpstashRedisStateStore implements StateStore {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(command),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(4_000),
     });
 
     if (!res.ok) {
@@ -157,10 +191,43 @@ export class UpstashRedisStateStore implements StateStore {
     return payload.result as R;
   }
 
+  private async pipeline(commands: (string | number)[][]): Promise<unknown[]> {
+    const res = await fetch(`${this.normalizedBaseUrl}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(commands),
+      signal: AbortSignal.timeout(4_000),
+    });
+
+    if (!res.ok) {
+      const bodyPreview = await res.text().catch(() => '');
+      throw new Error(
+        `Upstash Redis HTTP ${res.status}${bodyPreview ? `: ${bodyPreview.slice(0, 120)}` : ''}`,
+      );
+    }
+
+    const payloads = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    for (const p of payloads) {
+      if (p.error) {
+        throw new Error(`Upstash Redis pipeline error: ${p.error}`);
+      }
+    }
+    return payloads.map((p) => p.result);
+  }
+
   async get<T>(key: string): Promise<T | null> {
     const raw = await this.exec<string | null>(['GET', key]);
     if (!raw) return null;
     return JSON.parse(raw) as T;
+  }
+
+  async mget<T>(keys: string[]): Promise<(T | null)[]> {
+    if (keys.length === 0) return [];
+    const raws = await this.exec<(string | null)[]>(['MGET', ...keys]);
+    return (raws ?? []).map((raw) => (raw ? (JSON.parse(raw) as T) : null));
   }
 
   async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
@@ -200,16 +267,36 @@ export class UpstashRedisStateStore implements StateStore {
     maxLength = 100,
     ttlSeconds = 86_400,
   ): Promise<void> {
-    await this.exec(['LPUSH', key, JSON.stringify(item)]);
-    await this.exec(['LTRIM', key, 0, Math.max(0, maxLength - 1)]);
+    const cmds: (string | number)[][] = [
+      ['LPUSH', key, JSON.stringify(item)],
+      ['LTRIM', key, 0, Math.max(0, maxLength - 1)],
+    ];
     if (ttlSeconds > 0) {
-      await this.exec(['EXPIRE', key, Math.ceil(ttlSeconds)]);
+      cmds.push(['EXPIRE', key, Math.ceil(ttlSeconds)]);
     }
+    await this.pipeline(cmds);
   }
 
   async getList<T>(key: string): Promise<T[]> {
     const rawItems = await this.exec<string[]>(['LRANGE', key, 0, -1]);
     return (rawItems ?? []).map((item) => JSON.parse(item) as T);
+  }
+
+  async appendToQueue<T>(key: string, item: T, ttlSeconds = 120): Promise<void> {
+    const cmds: (string | number)[][] = [['RPUSH', key, JSON.stringify(item)]];
+    if (ttlSeconds > 0) {
+      cmds.push(['EXPIRE', key, Math.ceil(ttlSeconds)]);
+    }
+    await this.pipeline(cmds);
+  }
+
+  async drainQueue<T>(key: string): Promise<T[]> {
+    const [rawItems] = await this.pipeline([
+      ['LRANGE', key, 0, -1],
+      ['DEL', key],
+    ]);
+    const list = (rawItems as string[] | null | undefined) ?? [];
+    return list.map((item) => JSON.parse(item) as T);
   }
 }
 
@@ -263,6 +350,13 @@ export class ResilientStateStore implements StateStore {
     );
   }
 
+  mget<T>(keys: string[]): Promise<(T | null)[]> {
+    return this.withFallback(
+      () => this.primary.mget<T>(keys),
+      () => this.fallback.mget<T>(keys),
+    );
+  }
+
   set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
     return this.withFallback(
       () => this.primary.set(key, value, ttlSeconds),
@@ -307,6 +401,20 @@ export class ResilientStateStore implements StateStore {
     return this.withFallback(
       () => this.primary.getList<T>(key),
       () => this.fallback.getList<T>(key),
+    );
+  }
+
+  appendToQueue<T>(key: string, item: T, ttlSeconds?: number): Promise<void> {
+    return this.withFallback(
+      () => this.primary.appendToQueue(key, item, ttlSeconds),
+      () => this.fallback.appendToQueue(key, item, ttlSeconds),
+    );
+  }
+
+  drainQueue<T>(key: string): Promise<T[]> {
+    return this.withFallback(
+      () => this.primary.drainQueue<T>(key),
+      () => this.fallback.drainQueue<T>(key),
     );
   }
 }

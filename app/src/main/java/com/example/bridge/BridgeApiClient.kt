@@ -1,8 +1,10 @@
 package com.example.bridge
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -19,9 +21,11 @@ class BridgeHttpException(
 
 class BridgeApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS) // Must exceed server waitMs=12000ms
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS) // Safely covers server waitMs=6000ms
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build(),
     private val json: Json = Json {
         ignoreUnknownKeys = true
@@ -59,7 +63,7 @@ class BridgeApiClient(
     suspend fun pollCommands(
         serverUrl: String,
         deviceToken: String,
-        waitMs: Long = 12_000L,
+        waitMs: Long = 6_000L,
         appVersion: String = "1.0.0"
     ): Result<BridgeCommandsPollResponse> = withContext(Dispatchers.IO) {
         runCatching {
@@ -95,26 +99,43 @@ class BridgeApiClient(
         deviceToken: String,
         payload: BridgeCommandResponsePayload
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val base = normalizeBaseUrl(serverUrl)
-            val bodyString = json.encodeToString(BridgeCommandResponsePayload.serializer(), payload)
-            val request = Request.Builder()
-                .url("$base/api/bridge/responses")
-                .header("X-TxtPad-Device-Token", deviceToken)
-                .header("X-Request-Nonce", UUID.randomUUID().toString())
-                .post(bodyString.toRequestBody(jsonMediaType))
-                .build()
+        val baseResult = runCatching { normalizeBaseUrl(serverUrl) }
+        val base = baseResult.getOrElse { return@withContext Result.failure(it) }
+        val bodyString = json.encodeToString(BridgeCommandResponsePayload.serializer(), payload)
 
-            httpClient.newCall(request).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw BridgeHttpException(
-                        response.code,
-                        "Submit response failed (${response.code}): ${raw.take(200)}"
-                    )
+        var lastError: Throwable? = null
+        val retryDelays = longArrayOf(0L, 200L, 500L)
+        for (attemptDelay in retryDelays) {
+            if (attemptDelay > 0L) delay(attemptDelay)
+            val attemptResult = runCatching {
+                val request = Request.Builder()
+                    .url("$base/api/bridge/responses")
+                    .header("X-TxtPad-Device-Token", deviceToken)
+                    .header("X-Request-Nonce", UUID.randomUUID().toString())
+                    .post(bodyString.toRequestBody(jsonMediaType))
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw BridgeHttpException(
+                            response.code,
+                            "Submit response failed (${response.code}): ${raw.take(200)}"
+                        )
+                    }
                 }
             }
+            if (attemptResult.isSuccess) {
+                return@withContext Result.success(Unit)
+            }
+            val err = attemptResult.exceptionOrNull()
+            lastError = err
+            // Do not retry non-transient 4xx client/conflict rejections.
+            if (err is BridgeHttpException && err.statusCode in 400..499 && err.statusCode != 429) {
+                return@withContext Result.failure(err)
+            }
         }
+        Result.failure(lastError ?: IOException("Submit response failed"))
     }
 
     suspend fun sendHeartbeat(

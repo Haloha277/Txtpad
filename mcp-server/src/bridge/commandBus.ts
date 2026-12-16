@@ -51,12 +51,12 @@ export class HttpQueueBridgeTransport implements BridgeTransport {
   async enqueueCommand(command: BridgeCommandEnvelope): Promise<void> {
     const store = getStateStore();
     const queueKey = `bridge:queue:${command.userId}:${command.deviceId}`;
-    const existingIds = (await store.get<string[]>(queueKey)) ?? [];
-    existingIds.push(command.requestId);
-
     const ttlSec = Math.max(60, Math.ceil((command.expiresAt - Date.now()) / 1000) + 30);
-    await store.set(`bridge:cmd:${command.requestId}`, command, ttlSec);
-    await store.set(queueKey, existingIds, ttlSec);
+
+    await Promise.all([
+      store.set(`bridge:cmd:${command.requestId}`, command, ttlSec),
+      store.appendToQueue(queueKey, command.requestId, ttlSec),
+    ]);
 
     getBridgeEvents().emit(`cmd:${command.userId}:${command.deviceId}`);
   }
@@ -77,65 +77,35 @@ export class HttpQueueBridgeTransport implements BridgeTransport {
       return immediate;
     }
 
-    return new Promise<BridgeResponsePayload>((resolve, reject) => {
-      let settled = false;
-      let pollTimer: NodeJS.Timeout | undefined;
-      let timeoutTimer: NodeJS.Timeout | undefined;
+    while (Date.now() < deadline) {
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (!done) {
+            done = true;
+            events.off(eventName, finish);
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        const remaining = Math.max(15, Math.min(200, deadline - Date.now()));
+        const timer = setTimeout(finish, remaining);
+        events.once(eventName, finish);
+      });
 
-      const cleanup = () => {
-        if (pollTimer) clearInterval(pollTimer);
-        if (timeoutTimer) clearTimeout(timeoutTimer);
-        events.off(eventName, onEvent);
-      };
+      const payload = await store.get<BridgeResponsePayload>(responseKey);
+      if (payload) {
+        await store.delete(responseKey);
+        return payload;
+      }
+    }
 
-      const tryCheckStore = async () => {
-        if (settled) return;
-        const payload = await store.get<BridgeResponsePayload>(responseKey);
-        if (payload && !settled) {
-          settled = true;
-          cleanup();
-          await store.delete(responseKey);
-          resolve(payload);
-        } else if (Date.now() >= deadline && !settled) {
-          settled = true;
-          cleanup();
-          reject(
-            new BridgeError(
-              'BRIDGE_TIMEOUT',
-              `Timed out waiting for TxtPad Android device response after ${timeoutMs}ms.`,
-              504,
-              true,
-            ),
-          );
-        }
-      };
-
-      const onEvent = () => {
-        void tryCheckStore();
-      };
-
-      events.on(eventName, onEvent);
-
-      // Periodic fallback check covers multi-instance / Redis delivery across lambdas.
-      pollTimer = setInterval(() => {
-        void tryCheckStore();
-      }, 150);
-
-      timeoutTimer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          reject(
-            new BridgeError(
-              'BRIDGE_TIMEOUT',
-              `Timed out waiting for TxtPad Android device response after ${timeoutMs}ms.`,
-              504,
-              true,
-            ),
-          );
-        }
-      }, timeoutMs);
-    });
+    throw new BridgeError(
+      'BRIDGE_TIMEOUT',
+      `Timed out waiting for TxtPad Android device response after ${timeoutMs}ms.`,
+      504,
+      false,
+    );
   }
 }
 
@@ -188,12 +158,11 @@ export class RemoteBridgeService {
       online: true,
     };
 
-    await store.set(`bridge:active_device:${params.userId}`, record, 86_400);
-    await store.set(
-      `bridge:device:${params.userId}:${params.deviceId}`,
-      record,
-      86_400,
-    );
+    const deviceTtlSeconds = 30 * 24 * 3600;
+    await Promise.all([
+      store.set(`bridge:active_device:${params.userId}`, record, deviceTtlSeconds),
+      store.set(`bridge:device:${params.userId}:${params.deviceId}`, record, deviceTtlSeconds),
+    ]);
 
     await recordAuditEvent({
       event: 'bridge.device_paired',
@@ -243,12 +212,11 @@ export class RemoteBridgeService {
       online: true,
     };
 
-    await store.set(
-      `bridge:device:${device.userId}:${device.deviceId}`,
-      record,
-      86_400,
-    );
-    await store.set(`bridge:active_device:${device.userId}`, record, 86_400);
+    const deviceTtlSeconds = 30 * 24 * 3600;
+    await Promise.all([
+      store.set(`bridge:device:${device.userId}:${device.deviceId}`, record, deviceTtlSeconds),
+      store.set(`bridge:active_device:${device.userId}`, record, deviceTtlSeconds),
+    ]);
     return record;
   }
 
@@ -263,8 +231,11 @@ export class RemoteBridgeService {
         online: false,
         lastHeartbeatAt: 0,
       };
-      await store.set(`bridge:device:${userId}:${deviceId}`, updated, 86_400);
-      await store.set(`bridge:active_device:${userId}`, updated, 86_400);
+      const deviceTtlSeconds = 30 * 24 * 3600;
+      await Promise.all([
+        store.set(`bridge:device:${userId}:${deviceId}`, updated, deviceTtlSeconds),
+        store.set(`bridge:active_device:${userId}`, updated, deviceTtlSeconds),
+      ]);
     }
   }
 
@@ -302,19 +273,17 @@ export class RemoteBridgeService {
     const queueKey = `bridge:queue:${device.userId}:${device.deviceId}`;
 
     const drainQueue = async (): Promise<BridgeCommandEnvelope[]> => {
-      const ids = (await store.get<string[]>(queueKey)) ?? [];
+      const ids = await store.drainQueue<string>(queueKey);
       if (ids.length === 0) return [];
-      await store.delete(queueKey);
 
+      const uniqueIds = Array.from(new Set(ids));
+      const loaded = await store.mget<BridgeCommandEnvelope>(
+        uniqueIds.map((id) => `bridge:cmd:${id}`),
+      );
       const now = Date.now();
-      const commands: BridgeCommandEnvelope[] = [];
-      for (const id of ids) {
-        const cmd = await store.get<BridgeCommandEnvelope>(`bridge:cmd:${id}`);
-        if (cmd && cmd.expiresAt > now) {
-          commands.push(cmd);
-        }
-      }
-      return commands;
+      return loaded.filter(
+        (cmd): cmd is BridgeCommandEnvelope => cmd !== null && cmd.expiresAt > now,
+      );
     };
 
     const immediate = await drainQueue();
@@ -337,7 +306,7 @@ export class RemoteBridgeService {
             resolve();
           }
         };
-        const remaining = Math.max(20, Math.min(250, deadline - Date.now()));
+        const remaining = Math.max(20, Math.min(280, deadline - Date.now()));
         const timer = setTimeout(finish, remaining);
         events.once(eventKey, finish);
       });

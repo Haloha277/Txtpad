@@ -1,6 +1,7 @@
 import { checkRateLimit, extractClientIp } from '../security/rateLimit.js';
 import { checkReplayNonce, jsonResponse } from '../security/httpGuard.js';
 import { verifyMcpBearerToken } from '../auth/oauth.js';
+import { getPersistenceDiagnostics } from '../utils/store.js';
 import { getRemoteBridge } from './commandBus.js';
 import {
   BridgeError,
@@ -67,7 +68,8 @@ export async function handleBridgePair(req: Request): Promise<Response> {
 
   const bridge = getRemoteBridge();
   const result = await bridge.pairDevice(parsed.data);
-  return jsonResponse(result, 201);
+  const persistence = getPersistenceDiagnostics();
+  return jsonResponse({ ...result, persistence: persistence.mode }, 201);
 }
 
 /**
@@ -127,9 +129,11 @@ export async function handleBridgePollCommands(req: Request): Promise<Response> 
   const appVersion = url.searchParams.get('appVersion') ?? undefined;
 
   const commands = await bridge.pollPendingCommands(device, waitMs, appVersion);
+  const persistence = getPersistenceDiagnostics();
   return jsonResponse({
     serverTime: Date.now(),
     deviceId: device.deviceId,
+    persistence: persistence.mode,
     commands,
   });
 }

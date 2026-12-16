@@ -1,5 +1,8 @@
 package com.example.presentation.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +103,8 @@ fun McpBridgeScreen(
     val mcpEndpointUrl = uiState.serverUrlInput.trim().trimEnd('/').let { base ->
         if (base.isNotEmpty()) "$base/mcp" else "https://YOUR-DOMAIN.vercel.app/mcp"
     }
+    val canToggleSwitch = !uiState.isPairing &&
+        (uiState.storedConfig.isPaired || uiState.serverUrlInput.trim().isNotEmpty())
 
     PastelScreenBackdrop {
         Column(
@@ -127,7 +134,7 @@ fun McpBridgeScreen(
                         color = colors.primaryText
                     )
                     Text(
-                        "Outbound-only sync · Notes remain on device",
+                        "Auto-reconnect · Outbound HTTPS · Notes stay on device",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.secondaryText
                     )
@@ -186,11 +193,11 @@ fun McpBridgeScreen(
                                         val hbText = if (uiState.runtimeStatus.lastHeartbeatEpochMs > 0L) {
                                             val time = DateFormat.getTimeInstance(DateFormat.MEDIUM)
                                                 .format(Date(uiState.runtimeStatus.lastHeartbeatEpochMs))
-                                            "Last heartbeat: $time"
+                                            "Last sync: $time"
                                         } else if (uiState.storedConfig.isPaired) {
-                                            "Paired · Ready to connect"
+                                            "Paired · Auto-healing ready"
                                         } else {
-                                            "Pair with your Vercel MCP URL below"
+                                            "Enter Vercel URL below & toggle ON"
                                         }
                                         Text(
                                             hbText,
@@ -203,7 +210,7 @@ fun McpBridgeScreen(
                                 Switch(
                                     checked = uiState.storedConfig.bridgeEnabled,
                                     onCheckedChange = onToggleBridge,
-                                    enabled = uiState.storedConfig.isPaired,
+                                    enabled = canToggleSwitch,
                                     modifier = Modifier.testTag("bridge_enable_switch")
                                 )
                             }
@@ -242,6 +249,35 @@ fun McpBridgeScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Server Persistence Warning (if Vercel has no Upstash Redis configured)
+                val persistenceMode = uiState.runtimeStatus.serverPersistenceMode
+                if (persistenceMode == "in-memory-ephemeral" || persistenceMode == "upstash-redis-degraded") {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = colors.yellowCard,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(Icons.Filled.WarningAmber, null, tint = colors.warning, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (persistenceMode == "upstash-redis-degraded") {
+                                        "Server Redis connection error ($persistenceMode). Check UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN in Vercel env vars to avoid timeouts."
+                                    } else {
+                                        "Server is running in ephemeral memory mode. Add UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, and TXTPAD_AUTH_SECRET in Vercel Settings → Environment Variables so ChatGPT never hits cross-instance timeouts."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.primaryText
+                                )
                             }
                         }
                     }
@@ -365,7 +401,7 @@ fun McpBridgeScreen(
                     }
                 }
 
-                // Copyable ChatGPT Connector Endpoint + Step-by-Step Guide
+                // Copyable ChatGPT Connector Endpoint + Step-by-Step Guide + Background Battery Tip
                 item {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
@@ -378,8 +414,8 @@ fun McpBridgeScreen(
                         ) {
                             Text("ChatGPT Custom MCP Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "1. Deploy mcp-server to Vercel (recommended with Upstash Redis + TXTPAD_AUTH_SECRET).\n" +
-                                    "2. Enter your Vercel base URL above and tap Pair Device, then switch Remote Bridge ON.\n" +
+                                "1. Set UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN, and TXTPAD_AUTH_SECRET in Vercel env vars.\n" +
+                                    "2. Enter your Vercel URL above and switch Remote Bridge ON (auto-pairs automatically).\n" +
                                     "3. In ChatGPT → Settings → Connectors, add a Custom MCP Connector using OAuth and this MCP URL:",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.secondaryText
@@ -414,6 +450,37 @@ fun McpBridgeScreen(
                                         Icon(Icons.Filled.ContentCopy, "Copy MCP URL", tint = colors.accent)
                                     }
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                    val appDetailsIntent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null)
+                                    )
+                                    val started = runCatching {
+                                        context.startActivity(batteryIntent)
+                                        true
+                                    }.getOrElse {
+                                        runCatching {
+                                            context.startActivity(appDetailsIntent)
+                                            true
+                                        }.getOrDefault(false)
+                                    }
+                                    if (!started) {
+                                        onShowMessage("Open Android Settings → Apps → TxtPad → Battery → Unrestricted.")
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("bridge_battery_settings_button")
+                            ) {
+                                Icon(Icons.Filled.BatterySaver, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Allow Background Network (Battery Settings)")
                             }
 
                             HorizontalDivider(color = colors.border.copy(alpha = 0.5f))

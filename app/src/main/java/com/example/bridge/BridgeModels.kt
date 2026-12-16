@@ -35,7 +35,8 @@ data class BridgeDeviceStatus(
 data class BridgePairResponse(
     val deviceToken: String,
     val expiresIn: Long,
-    val device: BridgeDeviceStatus
+    val device: BridgeDeviceStatus,
+    val persistence: String? = null
 )
 
 @Serializable
@@ -55,6 +56,7 @@ data class BridgeCommandEnvelope(
 data class BridgeCommandsPollResponse(
     val serverTime: Long = 0L,
     val deviceId: String = "",
+    val persistence: String? = null,
     val commands: List<BridgeCommandEnvelope> = emptyList()
 )
 
@@ -132,5 +134,6 @@ data class BridgeRuntimeStatus(
     val lastHeartbeatEpochMs: Long = 0L,
     val lastCommandAction: String? = null,
     val lastErrorMessage: String? = null,
-    val sessionCommandCount: Int = 0
+    val sessionCommandCount: Int = 0,
+    val serverPersistenceMode: String? = null
 )

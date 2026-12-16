@@ -107,15 +107,36 @@ class BridgeViewModel(
     }
 
     fun toggleBridgeEnabled(enabled: Boolean) {
+        val currentUrl = uiState.value.serverUrlInput
+        val currentUser = uiState.value.userIdInput
+        val currentlyPaired = uiState.value.storedConfig.isPaired
+
         viewModelScope.launch {
             formInputs.update { it.copy(errorMessage = null, statusBanner = null) }
+            if (enabled && (!currentlyPaired || formInputs.value.urlTouched || formInputs.value.userTouched)) {
+                formInputs.update { it.copy(isPairing = true) }
+                val pairResult = runCatching { bridgeManager.pairDevice(currentUrl, currentUser) }
+                    .getOrElse { Result.failure(it) }
+                formInputs.update { it.copy(isPairing = false) }
+                if (pairResult.isFailure) {
+                    formInputs.update {
+                        it.copy(
+                            errorMessage = pairResult.exceptionOrNull()?.message
+                                ?: "Auto-pairing failed before starting bridge."
+                        )
+                    }
+                    return@launch
+                }
+                formInputs.update { it.copy(urlTouched = false, userTouched = false) }
+            }
+
             runCatching { bridgeManager.setBridgeEnabled(enabled) }
                 .getOrElse { Result.failure(it) }
                 .onSuccess {
                     formInputs.update {
                         it.copy(
                             statusBanner = if (enabled) {
-                                "Remote Bridge started. ChatGPT can now reach your local notes while TxtPad is active."
+                                "Remote Bridge active. ChatGPT can now reach your local notes."
                             } else {
                                 "Remote Bridge paused. Device is offline."
                             }
