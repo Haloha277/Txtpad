@@ -4,6 +4,7 @@ import com.example.data.repository.TxtPadRepository
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.response.respond
+import io.ktor.server.request.uri
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.cio.CIO
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -114,7 +115,7 @@ class TxtPadMcpServer(
                 required = listOf("query")
             )
         ) { request ->
-            val query = request.arguments?.get("query")?.jsonPrimitive.content.orEmpty()
+            val query = request.arguments?.get("query")?.jsonPrimitive?.content.orEmpty()
             if (query.isBlank()) return@addTool textResult("Search query cannot be empty.", true)
             val docs = repository.documentsFlow.first()
             val matches = mutableListOf<com.example.domain.model.TxtDocument>()
