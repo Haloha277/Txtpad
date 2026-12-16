@@ -3,9 +3,7 @@ package com.example.mcp
 import com.example.data.repository.TxtPadRepository
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
-import io.ktor.server.application.call
 import io.ktor.server.response.respond
-import io.ktor.server.request.path
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.cio.CIO
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -19,7 +17,6 @@ import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.security.SecureRandom
 import java.util.Base64
@@ -46,10 +43,10 @@ class TxtPadMcpServer(
         val server = buildMcpServer()
         engine = embeddedServer(CIO, host = "127.0.0.1", port = port) {
             intercept(ApplicationCallPipeline.Call) {
-                if (call.request.path() == "/mcp") {
-                    val supplied = call.request.headers["Authorization"]
+                if (context.request.uri.substringBefore('?') == "/mcp") {
+                    val supplied = context.request.headers["Authorization"]
                     if (supplied != "Bearer $token") {
-                        call.respond(HttpStatusCode.Unauthorized, "TxtPad MCP authentication required")
+                        context.respond(HttpStatusCode.Unauthorized, "TxtPad MCP authentication required")
                         finish()
                     }
                 }
@@ -117,7 +114,7 @@ class TxtPadMcpServer(
                 required = listOf("query")
             )
         ) { request ->
-            val query = request.arguments?.get("query")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val query = request.arguments?.get("query")?.jsonPrimitive.content.orEmpty()
             if (query.isBlank()) return@addTool textResult("Search query cannot be empty.", true)
             val docs = repository.documentsFlow.first()
             val matches = mutableListOf<com.example.domain.model.TxtDocument>()
