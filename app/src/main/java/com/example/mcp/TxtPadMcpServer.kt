@@ -254,6 +254,8 @@ class TxtPadMcpServer(
         return server
     }
 
+    private fun fileName(document: com.example.domain.model.TxtDocument): String = document.fullFileName
+
     private fun textResult(value: String, isError: Boolean = false) =
         CallToolResult(content = listOf(TextContent(value)), isError = isError)
 
