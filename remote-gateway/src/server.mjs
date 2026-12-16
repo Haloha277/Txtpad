@@ -1,5 +1,6 @@
 import http from "node:http";
 import crypto from "node:crypto";
+import { hashSecret as sha, createSecret as randomToken, createPairingCode, constantTimeEqual } from "./security.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,8 +49,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 `);
 
-const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
-const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString("base64url");
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers });
   res.end(JSON.stringify(body));
@@ -63,11 +62,7 @@ const bearer = (req) => {
   const value = req.headers.authorization || "";
   return value.startsWith("Bearer ") ? value.slice(7) : "";
 };
-const constantEqual = (a, b) => {
-  const aa = Buffer.from(String(a)); const bb = Buffer.from(String(b));
-  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
-};
-const requireAdmin = (req) => constantEqual(bearer(req), ADMIN_API_KEY);
+const requireAdmin = (req) => constantTimeEqual(bearer(req), ADMIN_API_KEY);
 const getClient = (req) => {
   const token = bearer(req); if (!token) return null;
   return db.prepare("SELECT * FROM clients WHERE token_hash=? AND revoked_at IS NULL").get(sha(token)) || null;
