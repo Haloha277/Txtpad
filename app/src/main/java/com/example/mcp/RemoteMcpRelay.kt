@@ -48,7 +48,7 @@ class RemoteMcpRelay(context: Context) {
         }
     }
 
-    fun connect(endpoint: String, token: String) {
+    fun connect(endpoint: String, token: String, onStatus: (Boolean) -> Unit = {}) {
         require(endpoint.startsWith("http://127.0.0.1:")) { "Local MCP must remain loopback-only." }
         val stored = SecretStore(prefs).load() ?: throw IllegalStateException("Pair this TxtPad device first.")
         localEndpoint = endpoint
@@ -57,7 +57,7 @@ class RemoteMcpRelay(context: Context) {
         socket?.cancel()
         val request = Request.Builder().url(stored.relayUrl).header("Authorization", "Bearer " + stored.token).build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { connected = true }
+            override fun onOpen(webSocket: WebSocket, response: Response) { connected = true; onStatus(true) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val msg = JSONObject(text)
@@ -68,8 +68,8 @@ class RemoteMcpRelay(context: Context) {
                     webSocket.send(JSONObject().put("type", "tool_result").put("id", id).put("result", result).toString())
                 } catch (_: Exception) { }
             }
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { connected = false }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { connected = false }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { connected = false; onStatus(false) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { connected = false; onStatus(false) }
         })
     }
 
