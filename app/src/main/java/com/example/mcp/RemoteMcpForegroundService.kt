@@ -122,7 +122,7 @@ class RemoteMcpForegroundService : Service() {
             else -> "Connecting · waiting for secure gateway"
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_txtpad)
             .setContentTitle("TxtPad Remote MCP")
             .setContentText(status)
             .setStyle(NotificationCompat.BigTextStyle().bigText(status))
