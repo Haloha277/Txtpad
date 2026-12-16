@@ -179,7 +179,7 @@ const server = http.createServer(async (req, res) => {
         if (!tool) return json(res, 200, { jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "Unknown tool" } });
         const write = ["create_document", "update_document", "append_document", "rename_document"].includes(name);
         if (write && !scopes.includes("documents:write")) return json(res, 200, { jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "This MCP client has read-only permission." }] } });
-        const device = db.prepare("SELECT * FROM devices WHERE revoked_at IS NULL ORDER BY last_seen DESC LIMIT 1").get();
+        const device = db.prepare("SELECT * FROM devices WHERE id=? AND revoked_at IS NULL").get(client.device_id);
         if (!device || !liveDevices.has(device.id)) return json(res, 200, { jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: "TxtPad device is offline. Open TxtPad and enable Remote MCP." }] } });
         try {
           const result = await sendToDevice(device.id, { name, arguments: body.params?.arguments || {}, client_id: client.id, scopes });
