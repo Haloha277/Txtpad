@@ -97,6 +97,7 @@ class RemoteMcpRelay(context: Context) {
             .put("method", "tools/call").put("params", JSONObject().put("name", name).put("arguments", args))
         val requestBuilder = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
             .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2025-03-26")
             .post(rpc.toString().toRequestBody("application/json".toMediaType()))
         localSessionId?.let { requestBuilder.header("Mcp-Session-Id", it) }
         val request = requestBuilder.build()
@@ -130,6 +131,7 @@ class RemoteMcpRelay(context: Context) {
                 val notification = JSONObject().put("jsonrpc", "2.0").put("method", "notifications/initialized")
                 val notificationBuilder = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
                     .header("Accept", "application/json, text/event-stream")
+                    .header("MCP-Protocol-Version", "2025-03-26")
                     .post(notification.toString().toRequestBody("application/json".toMediaType()))
                 localSessionId?.let { notificationBuilder.header("Mcp-Session-Id", it) }
                 client.newCall(notificationBuilder.build()).execute().close()
