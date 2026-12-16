@@ -175,6 +175,23 @@ const server = http.createServer(async (req, res) => {
     return json(res, result.changes ? 200 : 404, { revoked: result.changes === 1 });
   }
 
+  if (url.pathname === "/v1/device/register" && req.method === "POST") {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+    if (!allowPairAttempt(ip)) return json(res, 429, { error: "device_registration_rate_limit_exceeded" }, { "retry-after": "600" });
+    try {
+      const body = await readBody(req);
+      const id = crypto.randomUUID();
+      const token = randomToken(32);
+      const label = String(body.label || "TxtPad Android device").slice(0, 80);
+      db.prepare("INSERT INTO devices(id,label,token_hash,created_at) VALUES(?,?,?,?)").run(id, label, sha(token), Date.now());
+      return json(res, 201, {
+        device_id: id, device_token: token,
+        relay_url: PUBLIC_BASE_URL.replace(/^https:/, "wss:") + "/device",
+        warning: "Store the device token securely. It cannot be retrieved later."
+      });
+    } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+
   if (url.pathname === "/v1/device/pair" && req.method === "POST") {
     const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
     if (!allowPairAttempt(ip)) return json(res, 429, { error: "pairing_rate_limit_exceeded" }, { "retry-after": "600" });
