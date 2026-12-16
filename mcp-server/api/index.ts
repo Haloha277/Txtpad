@@ -9,7 +9,7 @@ export const config = {
   maxDuration: 30,
 };
 
-export function normalizeVercelRewrittenRequest(req: Request): Request {
+export async function normalizeVercelRewrittenRequest(req: Request): Promise<Request> {
   const url = new URL(req.url);
   const rewrittenPath = url.searchParams.get('__txtpad_path');
 
@@ -22,27 +22,30 @@ export function normalizeVercelRewrittenRequest(req: Request): Request {
   url.pathname = normalizedPath.replace(/^\/{2,}/, '/') || '/';
 
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  let bodyBuffer: ArrayBuffer | undefined;
+  if (hasBody) {
+    bodyBuffer = await req.arrayBuffer();
+  }
+
   return new Request(url.toString(), {
     method: req.method,
     headers: req.headers,
-    body: hasBody ? req.body : undefined,
-    ...(hasBody && req.body ? { duplex: 'half' as const } : {}),
-    signal: req.signal,
+    body: bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer : undefined,
   });
 }
 
 export async function GET(req: Request): Promise<Response> {
-  return handleAppRequest(normalizeVercelRewrittenRequest(req));
+  return handleAppRequest(await normalizeVercelRewrittenRequest(req));
 }
 
 export async function POST(req: Request): Promise<Response> {
-  return handleAppRequest(normalizeVercelRewrittenRequest(req));
+  return handleAppRequest(await normalizeVercelRewrittenRequest(req));
 }
 
 export async function DELETE(req: Request): Promise<Response> {
-  return handleAppRequest(normalizeVercelRewrittenRequest(req));
+  return handleAppRequest(await normalizeVercelRewrittenRequest(req));
 }
 
 export async function OPTIONS(req: Request): Promise<Response> {
-  return handleAppRequest(normalizeVercelRewrittenRequest(req));
+  return handleAppRequest(await normalizeVercelRewrittenRequest(req));
 }

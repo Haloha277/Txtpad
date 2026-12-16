@@ -10,6 +10,11 @@ export interface StateStore {
   getList<T>(key: string): Promise<T[]>;
 }
 
+export interface PersistenceDiagnostics {
+  mode: 'upstash-redis' | 'upstash-redis-degraded' | 'in-memory-ephemeral';
+  lastError?: string;
+}
+
 interface MemoryEntry {
   serialized: string;
   expiresAtMs: number | null;
@@ -118,23 +123,31 @@ export class MemoryStateStore implements StateStore {
  * Activated automatically when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set.
  */
 export class UpstashRedisStateStore implements StateStore {
+  private readonly normalizedBaseUrl: string;
+
   constructor(
-    private readonly baseUrl: string,
+    baseUrl: string,
     private readonly token: string,
-  ) {}
+  ) {
+    this.normalizedBaseUrl = baseUrl.replace(/\/+$/, '');
+  }
 
   private async exec<R = unknown>(command: (string | number)[]): Promise<R> {
-    const res = await fetch(this.baseUrl, {
+    const res = await fetch(this.normalizedBaseUrl, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(command),
+      signal: AbortSignal.timeout(5_000),
     });
 
     if (!res.ok) {
-      throw new Error(`Upstash Redis error: HTTP ${res.status}`);
+      const bodyPreview = await res.text().catch(() => '');
+      throw new Error(
+        `Upstash Redis HTTP ${res.status}${bodyPreview ? `: ${bodyPreview.slice(0, 120)}` : ''}`,
+      );
     }
 
     const payload = (await res.json()) as { result?: R; error?: string };
@@ -200,6 +213,104 @@ export class UpstashRedisStateStore implements StateStore {
   }
 }
 
+/**
+ * Wraps Upstash Redis with an automatic in-memory fallback so transient Redis errors
+ * or misconfigured Redis credentials degrade gracefully instead of crashing with HTTP 500.
+ */
+export class ResilientStateStore implements StateStore {
+  private lastErrorMessage: string | undefined;
+  private lastLoggedAt = 0;
+
+  constructor(
+    private readonly primary: StateStore,
+    private readonly fallback: StateStore = new MemoryStateStore(),
+  ) {}
+
+  getDiagnostics(): PersistenceDiagnostics {
+    if (this.lastErrorMessage) {
+      return {
+        mode: 'upstash-redis-degraded',
+        lastError: this.lastErrorMessage,
+      };
+    }
+    return { mode: 'upstash-redis' };
+  }
+
+  private async withFallback<T>(
+    primaryOp: () => Promise<T>,
+    fallbackOp: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const value = await primaryOp();
+      this.lastErrorMessage = undefined;
+      return value;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unknown Redis backend error';
+      this.lastErrorMessage = message;
+      const now = Date.now();
+      if (now - this.lastLoggedAt > 30_000) {
+        this.lastLoggedAt = now;
+        console.error('[txtpad-store] Primary store failed, falling back to memory:', message);
+      }
+      return fallbackOp();
+    }
+  }
+
+  get<T>(key: string): Promise<T | null> {
+    return this.withFallback(
+      () => this.primary.get<T>(key),
+      () => this.fallback.get<T>(key),
+    );
+  }
+
+  set<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
+    return this.withFallback(
+      () => this.primary.set(key, value, ttlSeconds),
+      () => this.fallback.set(key, value, ttlSeconds),
+    );
+  }
+
+  delete(key: string): Promise<void> {
+    return this.withFallback(
+      () => this.primary.delete(key),
+      () => this.fallback.delete(key),
+    );
+  }
+
+  setIfAbsent<T>(key: string, value: T, ttlSeconds?: number): Promise<boolean> {
+    return this.withFallback(
+      () => this.primary.setIfAbsent(key, value, ttlSeconds),
+      () => this.fallback.setIfAbsent(key, value, ttlSeconds),
+    );
+  }
+
+  increment(key: string, ttlSeconds: number): Promise<number> {
+    return this.withFallback(
+      () => this.primary.increment(key, ttlSeconds),
+      () => this.fallback.increment(key, ttlSeconds),
+    );
+  }
+
+  pushToList<T>(
+    key: string,
+    item: T,
+    maxLength?: number,
+    ttlSeconds?: number,
+  ): Promise<void> {
+    return this.withFallback(
+      () => this.primary.pushToList(key, item, maxLength, ttlSeconds),
+      () => this.fallback.pushToList(key, item, maxLength, ttlSeconds),
+    );
+  }
+
+  getList<T>(key: string): Promise<T[]> {
+    return this.withFallback(
+      () => this.primary.getList<T>(key),
+      () => this.fallback.getList<T>(key),
+    );
+  }
+}
+
 const GLOBAL_STORE_KEY = '__txtpad_mcp_state_store__';
 
 export function getStateStore(): StateStore {
@@ -212,14 +323,31 @@ export function getStateStore(): StateStore {
   const config = getConfig();
   const store: StateStore =
     config.upstashRedisRestUrl && config.upstashRedisRestToken
-      ? new UpstashRedisStateStore(
-          config.upstashRedisRestUrl,
-          config.upstashRedisRestToken,
+      ? new ResilientStateStore(
+          new UpstashRedisStateStore(
+            config.upstashRedisRestUrl,
+            config.upstashRedisRestToken,
+          ),
         )
       : new MemoryStateStore();
 
   globalObj[GLOBAL_STORE_KEY] = store;
   return store;
+}
+
+export function getPersistenceDiagnostics(): PersistenceDiagnostics {
+  const config = getConfig();
+  const store = getStateStore();
+  if (store instanceof ResilientStateStore) {
+    return store.getDiagnostics();
+  }
+  if (config.upstashConfigWarning) {
+    return {
+      mode: 'upstash-redis-degraded',
+      lastError: config.upstashConfigWarning,
+    };
+  }
+  return { mode: 'in-memory-ephemeral' };
 }
 
 export function setStateStoreForTests(store: StateStore): void {

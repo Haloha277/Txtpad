@@ -9,6 +9,7 @@ export interface AppConfig {
   publicBaseUrl?: string;
   upstashRedisRestUrl?: string;
   upstashRedisRestToken?: string;
+  upstashConfigWarning?: string;
   accessTokenTtlSeconds: number;
   refreshTokenTtlSeconds: number;
   authCodeTtlSeconds: number;
@@ -44,6 +45,54 @@ function getOrCreateFallbackSecret(): string {
   return secret;
 }
 
+function cleanEnvValue(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let cleaned = raw.trim();
+  // Strip accidental surrounding quotes from dashboard paste.
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function normalizeUpstashRestConfig(): {
+  url?: string;
+  token?: string;
+  warning?: string;
+} {
+  const rawUrl =
+    cleanEnvValue(process.env.UPSTASH_REDIS_REST_URL) ??
+    cleanEnvValue(process.env.KV_REST_API_URL);
+  const rawToken =
+    cleanEnvValue(process.env.UPSTASH_REDIS_REST_TOKEN) ??
+    cleanEnvValue(process.env.KV_REST_API_TOKEN);
+
+  if (!rawUrl || !rawToken) {
+    return {};
+  }
+
+  const candidateUrl = rawUrl.replace(/\/+$/, '');
+  try {
+    const parsed = new URL(candidateUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return {
+        warning: `Invalid UPSTASH_REDIS_REST_URL protocol (${parsed.protocol}); expected https:// Upstash REST URL, not redis://.`,
+      };
+    }
+    return {
+      url: candidateUrl,
+      token: rawToken,
+    };
+  } catch {
+    return {
+      warning: 'Invalid UPSTASH_REDIS_REST_URL format; expected https://<endpoint>.upstash.io.',
+    };
+  }
+}
+
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
@@ -53,8 +102,9 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 export function getConfig(): AppConfig {
   const nodeEnv = process.env.NODE_ENV ?? 'development';
   const isProduction = nodeEnv === 'production' || process.env.VERCEL === '1';
-  const configuredSecret = process.env.TXTPAD_AUTH_SECRET?.trim();
+  const configuredSecret = cleanEnvValue(process.env.TXTPAD_AUTH_SECRET);
   const usingEphemeralSecret = !configuredSecret || configuredSecret.length < 16;
+  const upstash = normalizeUpstashRestConfig();
 
   return {
     nodeEnv,
@@ -63,9 +113,10 @@ export function getConfig(): AppConfig {
     usingEphemeralSecret,
     allowInsecureHttp:
       process.env.ALLOW_INSECURE_HTTP === 'true' || !isProduction,
-    publicBaseUrl: process.env.PUBLIC_BASE_URL?.trim() || undefined,
-    upstashRedisRestUrl: process.env.UPSTASH_REDIS_REST_URL?.trim() || undefined,
-    upstashRedisRestToken: process.env.UPSTASH_REDIS_REST_TOKEN?.trim() || undefined,
+    publicBaseUrl: cleanEnvValue(process.env.PUBLIC_BASE_URL)?.replace(/\/+$/, ''),
+    upstashRedisRestUrl: upstash.url,
+    upstashRedisRestToken: upstash.token,
+    upstashConfigWarning: upstash.warning,
     accessTokenTtlSeconds: parsePositiveInt(process.env.ACCESS_TOKEN_TTL_SECONDS, 3600),
     refreshTokenTtlSeconds: parsePositiveInt(process.env.REFRESH_TOKEN_TTL_SECONDS, 30 * 24 * 3600),
     authCodeTtlSeconds: parsePositiveInt(process.env.AUTH_CODE_TTL_SECONDS, 300),

@@ -250,13 +250,13 @@ export async function handleMcpRequest(req: Request): Promise<Response> {
     headers.set('x-forwarded-proto', originUrl.protocol.replace(':', ''));
   }
 
+  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  const bodyBuffer = hasBody ? await req.arrayBuffer() : undefined;
+
   const normalizedReq = new Request(req.url, {
     method: req.method,
     headers,
-    body: req.method === 'GET' || req.method === 'HEAD' ? undefined : req.body,
-    // @ts-expect-error duplex is supported in Node 20+ Fetch when forwarding ReadableStream
-    duplex: req.body ? 'half' : undefined,
-    signal: req.signal,
+    body: bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer : undefined,
   });
 
   const res = await authenticatedMcpCore(normalizedReq);
