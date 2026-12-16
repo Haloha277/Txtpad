@@ -19,11 +19,17 @@ import com.example.domain.model.TxtDocument
 import com.example.storage.ParsedBackupArchive
 import com.example.storage.SafStorageManager
 import com.example.storage.StorageFailure
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -38,6 +44,7 @@ data class HomeUiState(
     val isBusy: Boolean = false
 )
 
+@OptIn(FlowPreview::class)
 class MainViewModel(
     val repository: TxtPadRepository,
     val safStorageManager: SafStorageManager
@@ -61,30 +68,33 @@ class MainViewModel(
     val lockCredentials: StateFlow<LockCredentialsState> = repository.lockCredentialsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LockCredentialsState())
 
+    private val debouncedSearchFlow = _uiState
+        .map { it.searchQuery.trim() }
+        .distinctUntilChanged()
+        .debounce(150L)
+
     val filteredDocuments: StateFlow<List<TxtDocument>> = combine(
         documents,
         settings,
-        _uiState
-    ) { docs, currentSettings, state ->
-        var list = docs
-
-        list = when (state.activeFilter) {
-            HomeFilter.ALL -> list
-            HomeFilter.RECENT -> list.sortedByDescending { maxOf(it.lastOpenedAt, it.updatedAt) }
-            HomeFilter.FAVORITES -> list.filter { it.isFavorite }
-            HomeFilter.LOCKED -> list.filter { it.isLocked }
-            HomeFilter.FOLDERS -> if (state.currentFolderId != null) {
-                list.filter { it.folderId == state.currentFolderId }
+        _uiState.map { Triple(it.activeFilter, it.selectedTagId, it.currentFolderId) }.distinctUntilChanged(),
+        debouncedSearchFlow
+    ) { docs, currentSettings, (activeFilter, selectedTagId, currentFolderId), query ->
+        var list = when (activeFilter) {
+            HomeFilter.ALL -> docs
+            HomeFilter.RECENT -> docs.sortedByDescending { maxOf(it.lastOpenedAt, it.updatedAt) }
+            HomeFilter.FAVORITES -> docs.filter { it.isFavorite }
+            HomeFilter.LOCKED -> docs.filter { it.isLocked }
+            HomeFilter.FOLDERS -> if (currentFolderId != null) {
+                docs.filter { it.folderId == currentFolderId }
             } else {
-                list
+                docs
             }
         }
 
-        if (state.selectedTagId != null) {
-            list = list.filter { doc -> doc.tags.any { it.id == state.selectedTagId } }
+        if (selectedTagId != null) {
+            list = list.filter { doc -> doc.tags.any { it.id == selectedTagId } }
         }
 
-        val query = state.searchQuery.trim()
         if (query.isNotEmpty()) {
             list = list.filter { doc ->
                 doc.fullFileName.contains(query, ignoreCase = true) ||
@@ -97,7 +107,9 @@ class MainViewModel(
         }
 
         sortDocuments(list, currentSettings.sortOption)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun sortDocuments(list: List<TxtDocument>, sortOption: SortOption): List<TxtDocument> {
         return when (sortOption) {

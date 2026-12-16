@@ -7,12 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -522,8 +520,8 @@ fun EditorScreen(
                 enter = fadeIn() + scaleIn(
                     initialScale = 0.92f,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                ) + expandVertically(expandFrom = Alignment.Bottom),
-                exit = fadeOut() + scaleOut(targetScale = 0.94f) + shrinkVertically(shrinkTowards = Alignment.Bottom),
+                ),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 14.dp, end = 14.dp, bottom = 72.dp)
