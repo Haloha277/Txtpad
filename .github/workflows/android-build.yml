@@ -2,7 +2,7 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [main, feature/mcp-server]
+    branches: [main, feature/mcp-server, feature/mcp-hybrid-remote]
   pull_request:
     branches: [main]
 
