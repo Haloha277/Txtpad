@@ -1,0 +1,29 @@
+name: Remote MCP Gateway CI
+
+on:
+  push:
+    branches: [feature/mcp-hybrid-remote]
+    paths:
+      - "remote-gateway/**"
+      - ".github/workflows/remote-mcp-gateway.yml"
+  pull_request:
+    paths:
+      - "remote-gateway/**"
+      - ".github/workflows/remote-mcp-gateway.yml"
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: remote-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: remote-gateway/package-lock.json
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
