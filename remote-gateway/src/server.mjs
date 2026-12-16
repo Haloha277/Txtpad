@@ -133,6 +133,20 @@ const metadata = {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", PUBLIC_BASE_URL);
+
+  // Accept both the service origin and the explicit /mcp endpoint. This lets
+  // MCP clients configured with the Railway base URL complete discovery and
+  // send their authenticated JSON-RPC requests without hitting a 404.
+  if (url.pathname === "/" && req.method === "POST") url.pathname = "/mcp";
+  if (url.pathname === "/" && req.method === "GET") {
+    return json(res, 200, {
+      ok: true,
+      service: "txtpad-remote-mcp-gateway",
+      version: "0.1.0",
+      mcp_endpoint: PUBLIC_BASE_URL + "/mcp",
+      health_endpoint: PUBLIC_BASE_URL + "/healthz"
+    });
+  }
   if (req.method === "GET" && url.pathname === "/healthz") return json(res, 200, { ok: true, service: "txtpad-remote-mcp-gateway", version: "0.1.0" });
   if (req.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource") return json(res, 200, metadata);
   if (req.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource/mcp") return json(res, 200, metadata);
