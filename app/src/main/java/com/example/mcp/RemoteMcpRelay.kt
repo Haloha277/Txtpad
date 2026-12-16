@@ -26,17 +26,16 @@ class RemoteMcpRelay(context: Context) {
 
     fun isConnected() = connected
 
-    suspend fun pair(gatewayHttpsUrl: String, oneTimeCode: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun pair(gatewayHttpsUrl: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val base = gatewayHttpsUrl.trim().trimEnd('/')
             require(base.startsWith("https://")) { "Gateway must use HTTPS." }
-            require(oneTimeCode.matches(Regex("[A-Fa-f0-9]{8}"))) { "Pairing code must contain 8 hexadecimal characters." }
-            val body = JSONObject().put("code", oneTimeCode.uppercase()).toString()
-            val request = Request.Builder().url(base + "/v1/device/pair")
+            val body = JSONObject().put("label", "TxtPad Android device").toString()
+            val request = Request.Builder().url(base + "/v1/device/register")
                 .post(body.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
-                check(response.isSuccessful) { JSONObject(text).optString("error", "Pairing failed, HTTP " + response.code) }
+                check(response.isSuccessful) { JSONObject(text).optString("error", "Device registration failed, HTTP " + response.code) }
                 val data = JSONObject(text)
                 val id = data.getString("device_id")
                 val token = data.getString("device_token")
