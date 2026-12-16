@@ -259,7 +259,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            "Security: the phone makes an outbound encrypted WSS connection; no public port is opened. Documents stay on this device. Keep TxtPad running while using remote clients. Unpair revokes this device at the gateway.",
+                            "Background connection: Android runs an ongoing foreground service with a persistent notification and automatic reconnect. You can lock the screen or leave TxtPad; Android may still stop services under extreme battery or system restrictions. The phone makes an outbound encrypted WSS connection, no public port is opened, and documents stay on this device. Unpair revokes this device at the gateway.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.secondaryText
                         )
