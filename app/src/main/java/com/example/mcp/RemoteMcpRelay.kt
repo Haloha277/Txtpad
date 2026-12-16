@@ -25,6 +25,7 @@ class RemoteMcpRelay(context: Context) {
     @Volatile private var connected = false
 
     fun isConnected() = connected
+    fun isPaired() = SecretStore(prefs).load() != null
 
     suspend fun pair(gatewayHttpsUrl: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
@@ -78,9 +79,23 @@ class RemoteMcpRelay(context: Context) {
         socket = null
     }
 
-    fun unpair() {
-        disconnect()
-        SecretStore(prefs).clear()
+    suspend fun unpair(gatewayHttpsUrl: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stored = SecretStore(prefs).load()
+            if (stored != null) {
+                val base = gatewayHttpsUrl.trim().trimEnd('/')
+                require(base.startsWith("https://")) { "Gateway must use HTTPS." }
+                val request = Request.Builder().url(base + "/v1/device/revoke")
+                    .header("Authorization", "Bearer " + stored.token)
+                    .post("{}".toRequestBody("application/json".toMediaType())).build()
+                client.newCall(request).execute().use { response ->
+                    check(response.isSuccessful || response.code == 401) { "Gateway device revocation failed, HTTP " + response.code }
+                }
+            }
+            disconnect()
+            SecretStore(prefs).clear()
+            true
+        }
     }
 
     private fun callLocalTool(payload: JSONObject): JSONObject {
