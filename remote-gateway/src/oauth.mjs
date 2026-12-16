@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 
+const pendingConsents = new Map();
+
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 }[char]));
@@ -85,17 +87,18 @@ export async function handleOAuth(req, res, url, context) {
     const options = devices.map((device) =>
       '<option value="' + escapeHtml(device.id) + '">' + escapeHtml(device.label) + "</option>"
     ).join("");
+    const consentId = randomToken(24);
+    pendingConsents.set(consentId, { clientId, redirectUri, challenge, state, scopes: requested, expiresAt: Date.now() + 300000 });
+    if (pendingConsents.size > 2000) {
+      for (const [key, value] of pendingConsents) if (value.expiresAt < Date.now()) pendingConsents.delete(key);
+    }
     const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Authorize TxtPad</title></head>' +
       '<body style="font:16px system-ui;max-width:560px;margin:48px auto;padding:20px">' +
       "<h1>Connect to TxtPad</h1><p><b>" + escapeHtml(client.client_name) +
       "</b> requests access to your TxtPad documents.</p><p>Requested permissions: " +
       escapeHtml(requested.join(", ") || "documents:read") + "</p>" +
       '<form method="post" action="/oauth/authorize">' +
-      '<input type="hidden" name="client_id" value="' + escapeHtml(clientId) + '">' +
-      '<input type="hidden" name="redirect_uri" value="' + escapeHtml(redirectUri) + '">' +
-      '<input type="hidden" name="code_challenge" value="' + escapeHtml(challenge) + '">' +
-      '<input type="hidden" name="state" value="' + escapeHtml(state) + '">' +
-      '<input type="hidden" name="scope" value="' + escapeHtml(requested.join(" ")) + '">' +
+      '<input type="hidden" name="consent_id" value="' + escapeHtml(consentId) + '">' +
       '<label>TxtPad device <select name="device_id">' + options + "</select></label>" +
       '<p><button name="decision" value="approve">Approve connection</button> ' +
       '<button name="decision" value="deny">Deny</button></p></form>' +
@@ -111,16 +114,18 @@ export async function handleOAuth(req, res, url, context) {
   if (req.method === "POST" && url.pathname === "/oauth/authorize") {
     try {
       const form = await readForm(req, 1024 * 1024);
-      const clientId = form.get("client_id") || "";
-      const redirectUri = form.get("redirect_uri") || "";
-      const state = form.get("state") || "";
-      const challenge = form.get("code_challenge") || "";
-      const client = db.prepare("SELECT * FROM oauth_clients WHERE client_id=?").get(clientId);
-      if (!client || !JSON.parse(client.redirect_uris).includes(redirectUri)) {
+      const consentId = form.get("consent_id") || "";
+      const consent = pendingConsents.get(consentId);
+      pendingConsents.delete(consentId);
+      if (!consent || consent.expiresAt < Date.now()) {
+        json(res, 400, { error: "consent_expired_or_invalid" }); return true;
+      }
+      const client = db.prepare("SELECT * FROM oauth_clients WHERE client_id=?").get(consent.clientId);
+      if (!client || !JSON.parse(client.redirect_uris).includes(consent.redirectUri)) {
         json(res, 400, { error: "invalid_authorization_request" }); return true;
       }
-      const target = new URL(redirectUri);
-      target.searchParams.set("state", state);
+      const target = new URL(consent.redirectUri);
+      target.searchParams.set("state", consent.state);
       if (form.get("decision") !== "approve") {
         target.searchParams.set("error", "access_denied");
         res.writeHead(302, { location: target.toString(), "cache-control": "no-store" });
@@ -130,12 +135,9 @@ export async function handleOAuth(req, res, url, context) {
       if (!liveDevices.has(deviceId)) {
         json(res, 400, { error: "device_offline" }); return true;
       }
-      const scopes = (form.get("scope") || "documents:read").split(" ")
-        .filter((scope) => ["documents:read", "documents:write"].includes(scope));
-      if (!scopes.includes("documents:read")) scopes.push("documents:read");
       const code = randomToken(32);
       db.prepare("INSERT INTO oauth_codes(code_hash,client_id,redirect_uri,code_challenge,device_id,scopes,expires_at) VALUES(?,?,?,?,?,?,?)")
-        .run(sha(code), clientId, redirectUri, challenge, deviceId, JSON.stringify(scopes), Date.now() + 120000);
+        .run(sha(code), consent.clientId, consent.redirectUri, consent.challenge, deviceId, JSON.stringify(consent.scopes), Date.now() + 120000);
       target.searchParams.set("code", code);
       res.writeHead(302, { location: target.toString(), "cache-control": "no-store" });
       res.end();
