@@ -9,7 +9,8 @@ This gateway implements OAuth authorization-code with PKCE (S256), dynamic clien
 The current first slice supports:
 - `GET /healthz`
 - `POST /v1/admin/pairing-codes` (admin bearer)
-- `POST /v1/device/pair` (one-time pairing code)
+- `POST /v1/device/register` (self-service registration for a new TxtPad device)
+- `POST /v1/device/pair` (legacy one-time pairing code exchange)
 - `WS /device` (device bearer in Authorization header)
 - Legacy admin-issued bearer client grants remain available for private testing; OAuth is the preferred client authorization flow.
 - `POST /mcp` (bearer-authenticated JSON-RPC initialize, ping, tools/list, tools/call)
@@ -27,6 +28,15 @@ Mount a Railway volume at `/data`. The SQLite database contains token hashes, pa
 Build command: `npm install`
 Start command: `npm start`
 Healthcheck: `/healthz`
+
+## Pair a TxtPad device
+
+1. Deploy the gateway and keep its HTTPS URL.
+2. In TxtPad Settings → AI Integration · MCP, enter the gateway HTTPS URL.
+3. Tap **Pair device**, then **Connect relay**. The device credential is encrypted with Android Keystore.
+4. Keep TxtPad open while using the relay; the first Android release does not yet run a foreground relay service.
+
+OAuth-capable MCP clients register dynamically at `/oauth/register`, then use the advertised authorization server metadata and PKCE flow. The browser consent page lets the user select an online paired device and approve requested document scopes.
 
 ## Device relay envelope
 
