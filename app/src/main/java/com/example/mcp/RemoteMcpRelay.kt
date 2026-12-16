@@ -21,6 +21,7 @@ class RemoteMcpRelay(context: Context) {
     @Volatile private var socket: WebSocket? = null
     @Volatile private var localEndpoint = ""
     @Volatile private var localToken = ""
+    @Volatile private var localSessionId: String? = null
     @Volatile private var connected = false
 
     fun isConnected() = connected
@@ -52,6 +53,7 @@ class RemoteMcpRelay(context: Context) {
         val stored = SecretStore(prefs).load() ?: throw IllegalStateException("Pair this TxtPad device first.")
         localEndpoint = endpoint
         localToken = token
+        localSessionId = null
         socket?.cancel()
         val request = Request.Builder().url(stored.relayUrl).header("Authorization", "Bearer " + stored.token).build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
@@ -90,11 +92,14 @@ class RemoteMcpRelay(context: Context) {
         var allowedWrite = false
         if (scopes != null) for (i in 0 until scopes.length()) if (scopes.optString(i) == "documents:write") allowedWrite = true
         if (write && !allowedWrite) return errorResult("This AI client is read-only.")
+        if (localSessionId == null && !initializeLocalMcp()) return errorResult("Local TxtPad MCP initialization failed.")
         val rpc = JSONObject().put("jsonrpc", "2.0").put("id", System.nanoTime().toString())
             .put("method", "tools/call").put("params", JSONObject().put("name", name).put("arguments", args))
-        val request = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
+        val requestBuilder = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
             .header("Accept", "application/json, text/event-stream")
-            .post(rpc.toString().toRequestBody("application/json".toMediaType())).build()
+            .post(rpc.toString().toRequestBody("application/json".toMediaType()))
+        localSessionId?.let { requestBuilder.header("Mcp-Session-Id", it) }
+        val request = requestBuilder.build()
         return try {
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
@@ -108,6 +113,29 @@ class RemoteMcpRelay(context: Context) {
         } catch (_: IOException) {
             errorResult("Could not reach local TxtPad MCP. Start Local MCP in Settings.")
         }
+    }
+
+    private fun initializeLocalMcp(): Boolean {
+        return try {
+            val body = JSONObject().put("jsonrpc", "2.0").put("id", "txtpad-relay-init")
+                .put("method", "initialize")
+                .put("params", JSONObject().put("protocolVersion", "2025-03-26")
+                    .put("capabilities", JSONObject()).put("clientInfo", JSONObject().put("name", "TxtPad Remote Relay").put("version", "1.0.0")))
+            val request = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
+                .header("Accept", "application/json, text/event-stream")
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return false
+                localSessionId = response.header("Mcp-Session-Id")
+                val notification = JSONObject().put("jsonrpc", "2.0").put("method", "notifications/initialized")
+                val notificationBuilder = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
+                    .header("Accept", "application/json, text/event-stream")
+                    .post(notification.toString().toRequestBody("application/json".toMediaType()))
+                localSessionId?.let { notificationBuilder.header("Mcp-Session-Id", it) }
+                client.newCall(notificationBuilder.build()).execute().close()
+                true
+            }
+        } catch (_: Exception) { false }
     }
 
     private fun errorResult(message: String) = JSONObject().put("text", message).put("isError", true)
