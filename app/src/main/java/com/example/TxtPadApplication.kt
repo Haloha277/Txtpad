@@ -36,7 +36,7 @@ class AppContainer(application: Application) {
         RemoteBridgeExecutor(RepositoryBridgeDocumentGateway(repository))
     }
     val bridgeManager: BridgeManager by lazy {
-        BridgeManager(application, bridgePreferencesStore, bridgeApiClient)
+        BridgeManager(application, bridgePreferencesStore, bridgeApiClient, remoteBridgeExecutor)
     }
 }
 

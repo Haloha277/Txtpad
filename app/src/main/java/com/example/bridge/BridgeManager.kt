@@ -8,18 +8,32 @@ import kotlinx.coroutines.flow.StateFlow
 class BridgeManager(
     private val context: Context,
     private val store: BridgePreferencesStore,
-    private val apiClient: BridgeApiClient
+    private val apiClient: BridgeApiClient,
+    private val executor: RemoteBridgeExecutor
 ) {
     val configFlow: Flow<BridgeStoredConfig> = store.configFlow
     val runtimeStatus: StateFlow<BridgeRuntimeStatus> = store.runtimeStatus
 
+    private val pollEngine = BridgePollEngine(
+        store = store,
+        apiClient = apiClient,
+        executor = executor,
+        onShouldStopService = { BridgeSyncService.stop(context) }
+    )
+
     suspend fun getSnapshot(): BridgeStoredConfig = store.getSnapshot()
+
+    fun ensurePollingActive() {
+        pollEngine.ensurePolling()
+    }
 
     suspend fun syncServiceWithStoredPreference() {
         val snapshot = store.getSnapshot()
         if (snapshot.bridgeEnabled && snapshot.isPaired) {
+            pollEngine.ensurePolling()
             BridgeSyncService.start(context)
         } else {
+            pollEngine.stopPolling()
             store.updateRuntimeStatus {
                 it.copy(
                     connectionState = if (snapshot.isPaired) {
@@ -93,8 +107,11 @@ class BridgeManager(
             store.updateRuntimeStatus {
                 it.copy(connectionState = BridgeConnectionState.CONNECTING, lastErrorMessage = null)
             }
+            // Start in-app polling immediately, then request Foreground Service for background persistence.
+            pollEngine.ensurePolling()
             BridgeSyncService.start(context)
         } else {
+            pollEngine.stopPolling()
             BridgeSyncService.stop(context)
             store.updateRuntimeStatus {
                 it.copy(
@@ -111,6 +128,7 @@ class BridgeManager(
     }
 
     suspend fun unpairDevice() {
+        pollEngine.stopPolling()
         BridgeSyncService.stop(context)
         store.clearPairing()
     }
