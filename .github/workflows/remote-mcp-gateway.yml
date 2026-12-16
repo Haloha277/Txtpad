@@ -25,3 +25,9 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm test
+      - name: Smoke test live gateway
+        if: github.event_name == 'push'
+        run: |
+          curl --fail --silent --show-error --retry 18 --retry-delay 5 --retry-all-errors https://txtpad-remote-mcp-production.up.railway.app/healthz
+          curl --fail --silent --show-error --retry 18 --retry-delay 5 --retry-all-errors https://txtpad-remote-mcp-production.up.railway.app/.well-known/oauth-authorization-server
+          curl --fail --silent --show-error --retry 18 --retry-delay 5 --retry-all-errors https://txtpad-remote-mcp-production.up.railway.app/.well-known/oauth-protected-resource
