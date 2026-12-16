@@ -84,9 +84,7 @@ fun SettingsScreen(
     onToggleMcpWriteAccess: (Boolean) -> Unit,
     remoteMcpConnected: Boolean,
     remoteGatewayUrl: String,
-    remotePairingCode: String,
     onRemoteGatewayUrlChange: (String) -> Unit,
-    onRemotePairingCodeChange: (String) -> Unit,
     onPairRemoteMcp: () -> Unit,
     onToggleRemoteMcp: () -> Unit
 ) {
@@ -216,13 +214,6 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Gateway HTTPS URL") },
                             placeholder = { Text("https://your-gateway.example") },
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = remotePairingCode,
-                            onValueChange = onRemotePairingCodeChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("One-time pairing code") },
                             singleLine = true
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
