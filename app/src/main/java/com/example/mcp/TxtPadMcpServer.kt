@@ -101,7 +101,7 @@ class TxtPadMcpServer(
         ) {
             val docs = repository.documentsFlow.first()
             val json = docs.joinToString(prefix = "[", postfix = "]") { doc ->
-                """{"id":${quote(doc.id)},"name":${quote(doc.fullFileName)},"locked":${doc.isLocked},"favorite":${doc.isFavorite},"updated_at":${doc.updatedAt}}"""
+                """{"id":${quote(doc.id)},"name":${quote(fileName(doc))},"locked":${doc.isLocked},"favorite":${doc.isFavorite},"updated_at":${doc.updatedAt}}"""
             }
             textResult(json)
         }
@@ -121,7 +121,7 @@ class TxtPadMcpServer(
             val docs = repository.documentsFlow.first()
             val matches = mutableListOf<com.example.domain.model.TxtDocument>()
             for (doc in docs) {
-                if (doc.fullFileName.contains(query, ignoreCase = true)) {
+                if (fileName(doc).contains(query, ignoreCase = true)) {
                     matches += doc
                     continue
                 }
@@ -131,7 +131,7 @@ class TxtPadMcpServer(
                 if (contentMatches) matches += doc
             }
             textResult(matches.joinToString(prefix = "[", postfix = "]") {
-                """{"id":${quote(it.id)},"name":${quote(it.fullFileName)},"locked":${it.isLocked}}"""
+                """{"id":${quote(it.id)},"name":${quote(fileName(it))},"locked":${it.isLocked}}"""
             })
         }
 
@@ -171,7 +171,7 @@ class TxtPadMcpServer(
             val content = request.arguments?.get("content")?.jsonPrimitive?.content.orEmpty()
             if (title.isBlank()) return@addTool textResult("Document title cannot be empty.", true)
             val doc = repository.createNewDocument(title = title, initialContent = content)
-            textResult("""{"id":${quote(doc.id)},"name":${quote(doc.fullFileName)},"saved_to_device":false,"message":"Created as a local TxtPad draft."}""")
+            textResult("""{"id":${quote(doc.id)},"name":${quote(fileName(doc))},"saved_to_device":false,"message":"Created as a local TxtPad draft."}""")
         }
 
         server.addTool(
@@ -194,7 +194,7 @@ class TxtPadMcpServer(
             if (doc.isLocked) return@addTool textResult("Access denied: locked documents cannot be edited through MCP.", true)
             val result = repository.saveDocumentChanges(id, doc.title, content, writeExternalIfLinked = true)
             result.fold(
-                onSuccess = { textResult("""{"success":true,"name":${quote(it.fullFileName)},"external_file_updated":${it.hasExternalUri}}""") },
+                onSuccess = { textResult("""{"success":true,"name":${quote(fileName(it))},"external_file_updated":${(it.safUri != null)}}""") },
                 onFailure = { textResult(it.message ?: "Update failed.", true) }
             )
         }
@@ -222,7 +222,7 @@ class TxtPadMcpServer(
             }
             val result = repository.saveDocumentChanges(id, doc.title, loaded.content + addition, true)
             result.fold(
-                onSuccess = { textResult("""{"success":true,"name":${quote(it.fullFileName)}}""") },
+                onSuccess = { textResult("""{"success":true,"name":${quote(fileName(it))}}""") },
                 onFailure = { textResult(it.message ?: "Append failed.", true) }
             )
         }
@@ -246,7 +246,7 @@ class TxtPadMcpServer(
             if (doc.isLocked) return@addTool textResult("Access denied: unlock this document in TxtPad first.", true)
             val result = repository.renameDocument(id, title)
             result.fold(
-                onSuccess = { textResult("""{"success":true,"name":${quote(it.fullFileName)}}""") },
+                onSuccess = { textResult("""{"success":true,"name":${quote(fileName(it))}}""") },
                 onFailure = { textResult(it.message ?: "Rename failed.", true) }
             )
         }
