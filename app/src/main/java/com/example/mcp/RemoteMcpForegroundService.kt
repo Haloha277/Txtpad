@@ -151,7 +151,9 @@ class RemoteMcpForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        // Do not stop the relay here: START_STICKY may recreate this service after process reclaim.
+        // Release resources if Android destroys the service but leaves the app process alive.
+        // START_STICKY can recreate the service and establish a fresh relay session.
+        stopRelay()
         super.onDestroy()
     }
 
