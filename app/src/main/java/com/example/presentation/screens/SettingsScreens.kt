@@ -74,7 +74,13 @@ fun SettingsScreen(
     onOpenLockConfig: () -> Unit,
     onOpenStorageManagement: () -> Unit,
     onOpenBackupRestore: () -> Unit,
-    onOpenAboutPrivacy: () -> Unit
+    onOpenAboutPrivacy: () -> Unit,
+    mcpRunning: Boolean,
+    mcpEndpoint: String,
+    mcpToken: String,
+    mcpWriteAccess: Boolean,
+    onToggleMcpServer: () -> Unit,
+    onToggleMcpWriteAccess: (Boolean) -> Unit
 ) {
     val colors = LocalTxtPadColors.current
     PastelScreenBackdrop {
@@ -184,6 +190,52 @@ fun SettingsScreen(
                         tag = "settings_backup_row",
                         onClick = onOpenBackupRestore
                     )
+                }
+            }
+
+            item {
+                SettingsGroupCard(title = "AI Integration · MCP") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Connect compatible AI clients to your TxtPad documents through the Model Context Protocol.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryText
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Local MCP Server", fontWeight = FontWeight.SemiBold, color = colors.primaryText)
+                                Text(
+                                    if (mcpRunning) "Running on this device only" else "Stopped · not accepting connections",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.secondaryText
+                                )
+                            }
+                            OutlinedButton(onClick = onToggleMcpServer) {
+                                Text(if (mcpRunning) "Stop" else "Start")
+                            }
+                        }
+                        if (mcpRunning) {
+                            Text("Endpoint", style = MaterialTheme.typography.labelMedium, color = colors.secondaryText)
+                            Text(mcpEndpoint, style = MaterialTheme.typography.bodySmall, color = colors.primaryText)
+                            Text("Bearer token (keep private)", style = MaterialTheme.typography.labelMedium, color = colors.secondaryText)
+                            Text(mcpToken, style = MaterialTheme.typography.bodySmall, color = colors.primaryText)
+                            SettingsSwitchRow(
+                                title = "Allow AI to edit documents",
+                                subtitle = "Off by default. Enables create, update, append and rename tools.",
+                                checked = mcpWriteAccess,
+                                onCheckedChange = onToggleMcpWriteAccess
+                            )
+                        }
+                        Text(
+                            "Security: this first release binds to 127.0.0.1 only. Remote and local-network access are intentionally disabled until an encrypted gateway is implemented.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryText
+                        )
+                    }
                 }
             }
 

@@ -153,6 +153,10 @@ private fun TxtPadRootApp(
     val tags by mainViewModel.tags.collectAsStateWithLifecycle()
     val settings by mainViewModel.settings.collectAsStateWithLifecycle()
     val lockCreds by mainViewModel.lockCredentials.collectAsStateWithLifecycle()
+    var mcpRunning by remember { mutableStateOf(appContainer.mcpServer.isRunning()) }
+    var mcpEndpoint by remember { mutableStateOf("") }
+    var mcpToken by remember { mutableStateOf("") }
+    var mcpWriteAccess by remember { mutableStateOf(appContainer.mcpServer.isWriteAccessEnabled()) }
 
     // SAF Activity Launchers
     var pendingExportDocId by remember { mutableStateOf<String?>(null) }
@@ -694,7 +698,28 @@ private fun TxtPadRootApp(
                             onOpenLockConfig = { navController.navigate(TxtPadRoute.LockConfig) },
                             onOpenStorageManagement = { navController.navigate(TxtPadRoute.StorageManagement) },
                             onOpenBackupRestore = { navController.navigate(TxtPadRoute.BackupRestore) },
-                            onOpenAboutPrivacy = { navController.navigate(TxtPadRoute.AboutPrivacy) }
+                            onOpenAboutPrivacy = { navController.navigate(TxtPadRoute.AboutPrivacy) },
+                            mcpRunning = mcpRunning,
+                            mcpEndpoint = mcpEndpoint,
+                            mcpToken = mcpToken,
+                            mcpWriteAccess = mcpWriteAccess,
+                            onToggleMcpServer = {
+                                if (mcpRunning) {
+                                    appContainer.mcpServer.stop()
+                                    mcpRunning = false
+                                    mcpEndpoint = ""
+                                    mcpToken = ""
+                                    mcpWriteAccess = false
+                                } else {
+                                    mcpEndpoint = appContainer.mcpServer.start()
+                                    mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
+                                    mcpRunning = true
+                                }
+                            },
+                            onToggleMcpWriteAccess = { enabled ->
+                                appContainer.mcpServer.setWriteAccessEnabled(enabled)
+                                mcpWriteAccess = enabled
+                            }
                         )
                     }
 
