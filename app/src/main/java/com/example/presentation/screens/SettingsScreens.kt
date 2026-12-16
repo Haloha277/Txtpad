@@ -83,10 +83,12 @@ fun SettingsScreen(
     onToggleMcpServer: () -> Unit,
     onToggleMcpWriteAccess: (Boolean) -> Unit,
     remoteMcpConnected: Boolean,
+    remoteMcpPaired: Boolean,
     remoteGatewayUrl: String,
     onRemoteGatewayUrlChange: (String) -> Unit,
     onPairRemoteMcp: () -> Unit,
-    onToggleRemoteMcp: () -> Unit
+    onToggleRemoteMcp: () -> Unit,
+    onUnpairRemoteMcp: () -> Unit
 ) {
     val colors = LocalTxtPadColors.current
     PastelScreenBackdrop {
@@ -217,8 +219,9 @@ fun SettingsScreen(
                             singleLine = true
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = onPairRemoteMcp, enabled = !remoteMcpConnected) { Text("Pair device") }
-                            OutlinedButton(onClick = onToggleRemoteMcp) { Text(if (remoteMcpConnected) "Disconnect" else "Connect relay") }
+                            OutlinedButton(onClick = onPairRemoteMcp, enabled = !remoteMcpPaired) { Text(if (remoteMcpPaired) "Paired" else "Pair & connect") }
+                            OutlinedButton(onClick = onToggleRemoteMcp, enabled = remoteMcpPaired) { Text(if (remoteMcpConnected) "Disconnect" else "Connect relay") }
+                            if (remoteMcpPaired) OutlinedButton(onClick = onUnpairRemoteMcp) { Text("Unpair") }
                         }
                         HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
                         Text(
@@ -256,7 +259,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            "Security: this first release binds to 127.0.0.1 only. Remote and local-network access are intentionally disabled until an encrypted gateway is implemented.",
+                            "Security: the phone makes an outbound encrypted WSS connection; no public port is opened. Documents stay on this device. Keep TxtPad running while using remote clients. Unpair revokes this device at the gateway.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.secondaryText
                         )
