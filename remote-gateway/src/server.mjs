@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, device_id TEXT NOT NULL,
   scopes TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
+  token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, device_id TEXT NOT NULL,
+  scopes TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, revoked_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
   FOREIGN KEY(client_id) REFERENCES clients(id)
@@ -190,6 +194,20 @@ const server = http.createServer(async (req, res) => {
         warning: "Store the device token securely. It cannot be retrieved later."
       });
     } catch (error) { return json(res, 400, { error: error.message }); }
+  }
+
+  if (url.pathname === "/v1/device/revoke" && req.method === "POST") {
+    const token = bearer(req);
+    if (!token) return json(res, 401, { error: "unauthorized" });
+    const device = db.prepare("SELECT id FROM devices WHERE token_hash=? AND revoked_at IS NULL").get(sha(token));
+    if (!device) return json(res, 401, { error: "unauthorized" });
+    db.prepare("UPDATE devices SET revoked_at=? WHERE id=?").run(Date.now(), device.id);
+    for (const [id, item] of pending) if (item.deviceId === device.id) {
+      clearTimeout(item.timer); pending.delete(id); item.reject(new Error("TxtPad device revoked."));
+    }
+    liveDevices.get(device.id)?.close(4003, "Device revoked");
+    liveDevices.delete(device.id);
+    return json(res, 200, { revoked: true });
   }
 
   if (url.pathname === "/v1/device/pair" && req.method === "POST") {
