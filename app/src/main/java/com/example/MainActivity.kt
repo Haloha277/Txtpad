@@ -157,8 +157,9 @@ private fun TxtPadRootApp(
     var mcpEndpoint by remember { mutableStateOf("") }
     var mcpToken by remember { mutableStateOf("") }
     var mcpWriteAccess by remember { mutableStateOf(appContainer.mcpServer.isWriteAccessEnabled()) }
-    var remoteGatewayUrl by remember { mutableStateOf("") }
+    var remoteGatewayUrl by remember { mutableStateOf("https://txtpad-remote-mcp-production.up.railway.app") }
     var remoteMcpConnected by remember { mutableStateOf(appContainer.remoteMcpRelay.isConnected()) }
+    var remoteMcpPaired by remember { mutableStateOf(appContainer.remoteMcpRelay.isPaired()) }
 
     // SAF Activity Launchers
     var pendingExportDocId by remember { mutableStateOf<String?>(null) }
@@ -723,6 +724,7 @@ private fun TxtPadRootApp(
                                 mcpWriteAccess = enabled
                             },
                             remoteMcpConnected = remoteMcpConnected,
+                            remoteMcpPaired = remoteMcpPaired,
                             remoteGatewayUrl = remoteGatewayUrl,
                             onRemoteGatewayUrlChange = { remoteGatewayUrl = it },
                             onPairRemoteMcp = {
@@ -730,7 +732,20 @@ private fun TxtPadRootApp(
                                     val result = appContainer.remoteMcpRelay.pair(remoteGatewayUrl)
                                     result.fold(
                                         onSuccess = {
-                                            snackbarHostState.showSnackbar("TxtPad paired with remote gateway.")
+                                            remoteMcpPaired = true
+                                            try {
+                                                if (!mcpRunning) {
+                                                    mcpEndpoint = appContainer.mcpServer.start()
+                                                    mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
+                                                    mcpRunning = true
+                                                }
+                                                appContainer.remoteMcpRelay.connect(mcpEndpoint, mcpToken) { connected ->
+                                                    remoteMcpConnected = connected
+                                                }
+                                                snackbarHostState.showSnackbar("TxtPad paired. Connecting securely…")
+                                            } catch (error: Exception) {
+                                                snackbarHostState.showSnackbar(error.message ?: "Paired, but relay could not start.")
+                                            }
                                         },
                                         onFailure = { snackbarHostState.showSnackbar(it.message ?: "Pairing failed.") }
                                     )
@@ -751,6 +766,19 @@ private fun TxtPadRootApp(
                                     } catch (error: Exception) {
                                         scope.launch { snackbarHostState.showSnackbar(error.message ?: "Unable to connect remote relay.") }
                                     }
+                                }
+                            },
+                            onUnpairRemoteMcp = {
+                                scope.launch {
+                                    val result = appContainer.remoteMcpRelay.unpair(remoteGatewayUrl)
+                                    result.fold(
+                                        onSuccess = {
+                                            remoteMcpPaired = false
+                                            remoteMcpConnected = false
+                                            snackbarHostState.showSnackbar("This device was revoked and unpaired.")
+                                        },
+                                        onFailure = { snackbarHostState.showSnackbar(it.message ?: "Unable to revoke device.") }
+                                    )
                                 }
                             }                        )
                     }
