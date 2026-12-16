@@ -9,6 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 import java.security.KeyStore
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,7 +22,7 @@ import android.os.Looper
 /** Outbound-only WSS relay. Android never opens a public listening port. */
 class RemoteMcpRelay(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("txtpad_remote_mcp", Context.MODE_PRIVATE)
-    private val client = OkHttpClient.Builder().retryOnConnectionFailure(true).build()
+    private val client = OkHttpClient.Builder().retryOnConnectionFailure(true).pingInterval(30, TimeUnit.SECONDS).build()
     @Volatile private var socket: WebSocket? = null
     @Volatile private var localEndpoint = ""
     @Volatile private var localToken = ""
