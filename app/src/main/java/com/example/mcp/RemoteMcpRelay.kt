@@ -1,0 +1,144 @@
+package com.example.mcp
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import okhttp3.*
+import org.json.JSONObject
+import java.io.IOException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Outbound-only WSS relay. Android never opens a public listening port. */
+class RemoteMcpRelay(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("txtpad_remote_mcp", Context.MODE_PRIVATE)
+    private val client = OkHttpClient.Builder().retryOnConnectionFailure(true).build()
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var localEndpoint = ""
+    @Volatile private var localToken = ""
+    @Volatile private var connected = false
+
+    fun isConnected() = connected
+
+    suspend fun pair(gatewayHttpsUrl: String, oneTimeCode: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = gatewayHttpsUrl.trim().trimEnd('/')
+            require(base.startsWith("https://")) { "Gateway must use HTTPS." }
+            require(oneTimeCode.matches(Regex("[A-Fa-f0-9]{8}"))) { "Pairing code must contain 8 hexadecimal characters." }
+            val body = JSONObject().put("code", oneTimeCode.uppercase()).toString()
+            val request = Request.Builder().url(base + "/v1/device/pair")
+                .post(body.toRequestBody("application/json".toMediaType())).build()
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                check(response.isSuccessful) { JSONObject(text).optString("error", "Pairing failed, HTTP " + response.code) }
+                val data = JSONObject(text)
+                val id = data.getString("device_id")
+                val token = data.getString("device_token")
+                val relayUrl = data.getString("relay_url")
+                require(relayUrl.startsWith("wss://")) { "Gateway did not return a secure WSS relay URL." }
+                SecretStore(prefs).save(id, token, relayUrl)
+                id
+            }
+        }
+    }
+
+    fun connect(endpoint: String, token: String) {
+        require(endpoint.startsWith("http://127.0.0.1:")) { "Local MCP must remain loopback-only." }
+        val stored = SecretStore(prefs).load() ?: throw IllegalStateException("Pair this TxtPad device first.")
+        localEndpoint = endpoint
+        localToken = token
+        socket?.cancel()
+        val request = Request.Builder().url(stored.relayUrl).header("Authorization", "Bearer " + stored.token).build()
+        socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { connected = true }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val msg = JSONObject(text)
+                    if (msg.optString("type") != "tool_request") return
+                    val id = msg.optString("id")
+                    val payload = msg.optJSONObject("payload") ?: JSONObject()
+                    val result = callLocalTool(payload)
+                    webSocket.send(JSONObject().put("type", "tool_result").put("id", id).put("result", result).toString())
+                } catch (_: Exception) { }
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { connected = false }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { connected = false }
+        })
+    }
+
+    fun disconnect() {
+        connected = false
+        socket?.close(1000, "User disconnected")
+        socket = null
+    }
+
+    fun unpair() {
+        disconnect()
+        SecretStore(prefs).clear()
+    }
+
+    private fun callLocalTool(payload: JSONObject): JSONObject {
+        val name = payload.optString("name")
+        val args = payload.optJSONObject("arguments") ?: JSONObject()
+        val scopes = payload.optJSONArray("scopes")
+        val write = name in setOf("create_document", "update_document", "append_document", "rename_document")
+        var allowedWrite = false
+        if (scopes != null) for (i in 0 until scopes.length()) if (scopes.optString(i) == "documents:write") allowedWrite = true
+        if (write && !allowedWrite) return errorResult("This AI client is read-only.")
+        val rpc = JSONObject().put("jsonrpc", "2.0").put("id", System.nanoTime().toString())
+            .put("method", "tools/call").put("params", JSONObject().put("name", name).put("arguments", args))
+        val request = Request.Builder().url(localEndpoint).header("Authorization", "Bearer " + localToken)
+            .header("Accept", "application/json, text/event-stream")
+            .post(rpc.toString().toRequestBody("application/json".toMediaType())).build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) return errorResult("Local TxtPad MCP rejected request, HTTP " + response.code)
+                val jsonText = if (raw.startsWith("data:")) raw.lineSequence().firstOrNull { it.startsWith("data:") }?.removePrefix("data:")?.trim().orEmpty() else raw
+                val result = JSONObject(jsonText).optJSONObject("result") ?: return errorResult("Unexpected local MCP response.")
+                val content = result.optJSONArray("content")
+                val text = if (content != null && content.length() > 0) content.optJSONObject(0)?.optString("text").orEmpty() else result.toString()
+                JSONObject().put("text", text).put("isError", result.optBoolean("isError"))
+            }
+        } catch (_: IOException) {
+            errorResult("Could not reach local TxtPad MCP. Start Local MCP in Settings.")
+        }
+    }
+
+    private fun errorResult(message: String) = JSONObject().put("text", message).put("isError", true)
+
+    private data class StoredDevice(val id: String, val token: String, val relayUrl: String)
+
+    private class SecretStore(private val prefs: android.content.SharedPreferences) {
+        private val alias = "txtpad_remote_mcp_key"
+        private fun key(): SecretKey {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (store.getKey(alias, null) as? SecretKey)?.let { return it }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build())
+            return generator.generateKey()
+        }
+        fun save(id: String, token: String, url: String) {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+            val plain = JSONObject().put("id", id).put("token", token).put("url", url).toString().toByteArray(Charsets.UTF_8)
+            val encrypted = cipher.doFinal(plain)
+            prefs.edit().putString("iv", android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+                .putString("secret", android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP)).apply()
+        }
+        fun load(): StoredDevice? = runCatching {
+            val iv = android.util.Base64.decode(prefs.getString("iv", null), android.util.Base64.NO_WRAP)
+            val encrypted = android.util.Base64.decode(prefs.getString("secret", null), android.util.Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv)) }
+            val data = JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8))
+            StoredDevice(data.getString("id"), data.getString("token"), data.getString("url"))
+        }.getOrNull()
+        fun clear() { prefs.edit().remove("iv").remove("secret").apply() }
+    }
+}
