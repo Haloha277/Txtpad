@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
@@ -69,7 +70,9 @@ import com.example.ui.theme.LocalTxtPadColors
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    bridgeStatusLabel: String = "Off · Connect ChatGPT",
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onOpenMcpBridge: () -> Unit = {},
     onOpenThemeCustomization: () -> Unit,
     onOpenLockConfig: () -> Unit,
     onOpenStorageManagement: () -> Unit,
@@ -183,6 +186,19 @@ fun SettingsScreen(
                         badgeColor = colors.yellowCard,
                         tag = "settings_backup_row",
                         onClick = onOpenBackupRestore
+                    )
+                }
+            }
+
+            item {
+                SettingsGroupCard(title = "Integrations") {
+                    SettingsNavRow(
+                        icon = Icons.Filled.Hub,
+                        title = "ChatGPT MCP Bridge",
+                        subtitle = bridgeStatusLabel,
+                        badgeColor = colors.blueCard,
+                        tag = "settings_mcp_bridge_row",
+                        onClick = onOpenMcpBridge
                     )
                 }
             }

@@ -1,0 +1,451 @@
+package com.example.presentation.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.bridge.BridgeConnectionState
+import com.example.presentation.components.PastelScreenBackdrop
+import com.example.presentation.viewmodel.BridgeUiState
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalTxtPadColors
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+fun McpBridgeScreen(
+    uiState: BridgeUiState,
+    onServerUrlChange: (String) -> Unit,
+    onUserIdChange: (String) -> Unit,
+    onPairDevice: () -> Unit,
+    onToggleBridge: (Boolean) -> Unit,
+    onUnpairDevice: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val colors = LocalTxtPadColors.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleBridge(true)
+        } else {
+            onShowMessage("Notification permission is needed to keep the background MCP Bridge active.")
+            onToggleBridge(true)
+        }
+    }
+
+    fun requestEnableBridge(enable: Boolean) {
+        if (!enable) {
+            onToggleBridge(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        onToggleBridge(true)
+    }
+
+    val statusColor = when (uiState.runtimeStatus.connectionState) {
+        BridgeConnectionState.ONLINE -> colors.success
+        BridgeConnectionState.CONNECTING -> colors.accent
+        BridgeConnectionState.ERROR -> colors.warning
+        BridgeConnectionState.DISCONNECTED,
+        BridgeConnectionState.UNPAIRED -> colors.mutedText
+    }
+
+    val mcpEndpointUrl = uiState.serverUrlInput.trim().trimEnd('/').let { base ->
+        if (base.isNotEmpty()) "$base/mcp" else "https://YOUR-DOMAIN.vercel.app/mcp"
+    }
+
+    PastelScreenBackdrop {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .navigationBarsPadding()
+                .widthIn(max = 680.dp)
+                .align(Alignment.TopCenter),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("bridge_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = colors.primaryText)
+                    }
+                    Column {
+                        Text(
+                            "ChatGPT MCP Bridge",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = colors.primaryText
+                        )
+                        Text(
+                            "Outbound-only sync · Notes remain on device",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryText
+                        )
+                    }
+                }
+            }
+
+            // Live Status Hero Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = colors.blueCard,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.cardSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val icon = when (uiState.runtimeStatus.connectionState) {
+                                        BridgeConnectionState.ONLINE -> Icons.Filled.CheckCircle
+                                        BridgeConnectionState.CONNECTING -> Icons.Filled.Sync
+                                        else -> Icons.Filled.CloudOff
+                                    }
+                                    Icon(icon, null, tint = statusColor, modifier = Modifier.size(22.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        "Status: ${uiState.runtimeStatus.connectionState.label}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.primaryText
+                                    )
+                                    val hbText = if (uiState.runtimeStatus.lastHeartbeatEpochMs > 0L) {
+                                        val time = DateFormat.getTimeInstance(DateFormat.MEDIUM)
+                                            .format(Date(uiState.runtimeStatus.lastHeartbeatEpochMs))
+                                        "Last heartbeat: $time"
+                                    } else if (uiState.storedConfig.isPaired) {
+                                        "Paired · Ready to connect"
+                                    } else {
+                                        "Pair with your Vercel MCP URL below"
+                                    }
+                                    Text(
+                                        hbText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.secondaryText
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = uiState.storedConfig.bridgeEnabled,
+                                onCheckedChange = ::requestEnableBridge,
+                                enabled = uiState.storedConfig.isPaired,
+                                modifier = Modifier.testTag("bridge_enable_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.cardSurface.copy(alpha = 0.85f)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("Handled Commands", style = MaterialTheme.typography.labelSmall, color = colors.secondaryText)
+                                    Text(
+                                        "${uiState.storedConfig.handledCommandCount}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.primaryText
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.cardSurface.copy(alpha = 0.85f)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("Last Action", style = MaterialTheme.typography.labelSmall, color = colors.secondaryText)
+                                    Text(
+                                        uiState.runtimeStatus.lastCommandAction ?: "None yet",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        color = colors.primaryText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Status / Error Banner
+            if (uiState.errorMessage != null || uiState.statusBanner != null) {
+                item {
+                    val isError = uiState.errorMessage != null
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isError) colors.pinkCard else colors.yellowCard,
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Text(
+                            text = uiState.errorMessage ?: uiState.statusBanner.orEmpty(),
+                            modifier = Modifier.padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.primaryText
+                        )
+                    }
+                }
+            }
+
+            // Pairing Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = colors.cardSurface,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Hub, null, tint = colors.accent)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Server Pairing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedTextField(
+                            value = uiState.serverUrlInput,
+                            onValueChange = onServerUrlChange,
+                            label = { Text("MCP Server URL (Vercel)") },
+                            placeholder = { Text("https://txtpad-mcp.vercel.app") },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bridge_server_url_input")
+                        )
+
+                        OutlinedTextField(
+                            value = uiState.userIdInput,
+                            onValueChange = onUserIdChange,
+                            label = { Text("Workspace / User ID") },
+                            placeholder = { Text("txtpad-default-user") },
+                            singleLine = true,
+                            supportingText = {
+                                Text("Must match the User ID entered on the ChatGPT OAuth approval page.")
+                            },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bridge_user_id_input")
+                        )
+
+                        Text(
+                            text = "Device ID: ${uiState.storedConfig.deviceId}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = colors.secondaryText
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onPairDevice,
+                                enabled = !uiState.isPairing,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.ctaNavy),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("bridge_pair_button")
+                            ) {
+                                if (uiState.isPairing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(Icons.Filled.Link, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        if (uiState.storedConfig.isPaired) "Re-Pair Device" else "Pair Device",
+                                        color = Color.White
+                                    )
+                                }
+                            }
+
+                            if (uiState.storedConfig.isPaired) {
+                                OutlinedButton(
+                                    onClick = onUnpairDevice,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("bridge_unpair_button")
+                                ) {
+                                    Icon(Icons.Filled.LinkOff, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unpair")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Copyable ChatGPT Connector Endpoint + Step-by-Step Guide
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = colors.cardSurface,
+                    border = BorderStroke(1.dp, colors.border)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("ChatGPT Custom MCP Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "1. Deploy mcp-server to Vercel (recommended with Upstash Redis + TXTPAD_AUTH_SECRET).\n" +
+                                "2. Enter your Vercel base URL above and tap Pair Device, then switch Remote Bridge ON.\n" +
+                                "3. In ChatGPT → Settings → Connectors, add a Custom MCP Connector using OAuth and this MCP URL:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryText
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.inactiveSurface,
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = mcpEndpointUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = colors.primaryText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(mcpEndpointUrl))
+                                        onShowMessage("Copied MCP endpoint URL")
+                                    },
+                                    modifier = Modifier.testTag("bridge_copy_mcp_url")
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, "Copy MCP URL", tint = colors.accent)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Lock, null, tint = colors.success, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "PIN/AES locked documents remain strictly unreadable and uneditable from ChatGPT.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

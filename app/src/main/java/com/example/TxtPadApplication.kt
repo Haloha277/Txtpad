@@ -1,6 +1,11 @@
 package com.example
 
 import android.app.Application
+import com.example.bridge.BridgeApiClient
+import com.example.bridge.BridgeManager
+import com.example.bridge.BridgePreferencesStore
+import com.example.bridge.RemoteBridgeExecutor
+import com.example.bridge.RepositoryBridgeDocumentGateway
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.TxtPadDatabase
 import com.example.data.repository.TxtPadRepository
@@ -22,6 +27,16 @@ class AppContainer(application: Application) {
             safStorageManager = safStorageManager,
             cryptoManager = cryptoManager
         )
+    }
+    val bridgePreferencesStore: BridgePreferencesStore by lazy {
+        BridgePreferencesStore(application, cryptoManager)
+    }
+    val bridgeApiClient: BridgeApiClient by lazy { BridgeApiClient() }
+    val remoteBridgeExecutor: RemoteBridgeExecutor by lazy {
+        RemoteBridgeExecutor(RepositoryBridgeDocumentGateway(repository))
+    }
+    val bridgeManager: BridgeManager by lazy {
+        BridgeManager(application, bridgePreferencesStore, bridgeApiClient)
     }
 }
 

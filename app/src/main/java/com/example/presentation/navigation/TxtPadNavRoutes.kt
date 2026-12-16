@@ -31,4 +31,5 @@ sealed interface TxtPadRoute {
     @Serializable data object ThemeCustomization : TxtPadRoute
     @Serializable data object StorageManagement : TxtPadRoute
     @Serializable data object AboutPrivacy : TxtPadRoute
+    @Serializable data object McpBridge : TxtPadRoute
 }

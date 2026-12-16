@@ -19,4 +19,9 @@
     <string name="status_error">Save error</string>
     <string name="locked_preview_hidden">Locked document — authenticate to view content</string>
     <string name="plain_export_warning">External TXT files are stored as unencrypted plain text so other apps and file managers can read them. Locked internal copies remain encrypted with AES-256-GCM inside TxtPad.</string>
+    <string name="mcp_bridge_title">ChatGPT MCP Bridge</string>
+    <string name="mcp_bridge_subtitle">Connect ChatGPT to your local TXT notes</string>
+    <string name="mcp_bridge_channel_name">TxtPad MCP Bridge Sync</string>
+    <string name="mcp_bridge_notif_title">TxtPad MCP Bridge Active</string>
+    <string name="mcp_bridge_notif_body">Ready for ChatGPT commands · Documents stay on device</string>
 </resources>

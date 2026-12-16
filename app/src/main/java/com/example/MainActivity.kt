@@ -49,6 +49,7 @@ import com.example.presentation.screens.HomeScreen
 import com.example.presentation.screens.ImportScreen
 import com.example.presentation.screens.LockAuthenticationScreen
 import com.example.presentation.screens.LockConfigurationScreen
+import com.example.presentation.screens.McpBridgeScreen
 import com.example.presentation.screens.OnboardingScreen
 import com.example.presentation.screens.RecentFilesScreen
 import com.example.presentation.screens.SearchResultsScreen
@@ -56,6 +57,7 @@ import com.example.presentation.screens.SettingsScreen
 import com.example.presentation.screens.SplashScreen
 import com.example.presentation.screens.StorageManagementScreen
 import com.example.presentation.screens.ThemeCustomizationScreen
+import com.example.presentation.viewmodel.BridgeViewModel
 import com.example.presentation.viewmodel.EditorViewModel
 import com.example.presentation.viewmodel.MainViewModel
 import com.example.ui.theme.TxtPadTheme
@@ -153,6 +155,14 @@ private fun TxtPadRootApp(
     val tags by mainViewModel.tags.collectAsStateWithLifecycle()
     val settings by mainViewModel.settings.collectAsStateWithLifecycle()
     val lockCreds by mainViewModel.lockCredentials.collectAsStateWithLifecycle()
+    val bridgeRuntimeStatus by appContainer.bridgeManager.runtimeStatus.collectAsStateWithLifecycle()
+    val bridgeConfig by appContainer.bridgeManager.configFlow.collectAsStateWithLifecycle(
+        initialValue = com.example.bridge.BridgeStoredConfig()
+    )
+
+    LaunchedEffect(Unit) {
+        appContainer.bridgeManager.syncServiceWithStoredPreference()
+    }
 
     // SAF Activity Launchers
     var pendingExportDocId by remember { mutableStateOf<String?>(null) }
@@ -249,6 +259,7 @@ private fun TxtPadRootApp(
             "storage" -> navController.navigate(TxtPadRoute.StorageManagement)
             "theme" -> navController.navigate(TxtPadRoute.ThemeCustomization)
             "about" -> navController.navigate(TxtPadRoute.AboutPrivacy)
+            "mcp_bridge" -> navController.navigate(TxtPadRoute.McpBridge)
         }
     }
 
@@ -687,14 +698,38 @@ private fun TxtPadRootApp(
                     }
 
                     composable<TxtPadRoute.Settings> {
+                        val bridgeSubtitle = if (bridgeConfig.isPaired) {
+                            "${bridgeRuntimeStatus.connectionState.label} · ${bridgeConfig.userId}"
+                        } else {
+                            "Off · Connect ChatGPT to local notes"
+                        }
                         SettingsScreen(
                             settings = settings,
+                            bridgeStatusLabel = bridgeSubtitle,
                             onUpdateSettings = mainViewModel::updateSettings,
+                            onOpenMcpBridge = { navController.navigate(TxtPadRoute.McpBridge) },
                             onOpenThemeCustomization = { navController.navigate(TxtPadRoute.ThemeCustomization) },
                             onOpenLockConfig = { navController.navigate(TxtPadRoute.LockConfig) },
                             onOpenStorageManagement = { navController.navigate(TxtPadRoute.StorageManagement) },
                             onOpenBackupRestore = { navController.navigate(TxtPadRoute.BackupRestore) },
                             onOpenAboutPrivacy = { navController.navigate(TxtPadRoute.AboutPrivacy) }
+                        )
+                    }
+
+                    composable<TxtPadRoute.McpBridge> {
+                        val bridgeViewModel: BridgeViewModel = viewModel(
+                            factory = BridgeViewModel.Factory(appContainer.bridgeManager)
+                        )
+                        val bridgeUiState by bridgeViewModel.uiState.collectAsStateWithLifecycle()
+                        McpBridgeScreen(
+                            uiState = bridgeUiState,
+                            onServerUrlChange = bridgeViewModel::onServerUrlChange,
+                            onUserIdChange = bridgeViewModel::onUserIdChange,
+                            onPairDevice = bridgeViewModel::pairDevice,
+                            onToggleBridge = bridgeViewModel::toggleBridgeEnabled,
+                            onUnpairDevice = bridgeViewModel::unpairDevice,
+                            onShowMessage = mainViewModel::showMessage,
+                            onBack = { navController.popBackStack() }
                         )
                     }
 
