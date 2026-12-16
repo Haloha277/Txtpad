@@ -55,12 +55,11 @@ Android must validate the allowed tool, verify scopes again, deny locked documen
 ## Remaining work before production
 
 - Validate OAuth discovery and PKCE against the exact remote MCP clients you intend to use; protocol implementations vary.
-- Add refresh-token rotation, client management UI, audit events, and stronger account/device ownership controls.
-- Add per-user account identity and multi-device selection. This first slice currently routes to the most recently active paired device in the database, which is not sufficient for multi-account production use.
-- Add rate limiting, audit events, admin UI, robust session handling and CSRF protections.
+- Add per-user account identity, explicit device ownership and multi-device management. Current pairing is a single-owner prototype and should remain private until ownership boundaries are implemented.
+- Expand rate limiting beyond device registration/pairing, add audit events and administration UI, and review consent/session CSRF protections before public multi-user use.
 - Add client ownership and device ownership relationship; this initial prototype is single-owner and should only be deployed in a private test environment.
-- Add Android foreground relay service with robust reconnect/backoff and visible notification; current relay runs in the app process and is not guaranteed to survive Android background process reclamation.
-- Complete the TxtPad Settings UI pairing and real-device lifecycle tests.
+- Add an Android foreground relay service with robust reconnect/backoff and a visible notification; current relay runs in the app process and is not guaranteed to survive Android background process reclamation.
+- Complete real-device lifecycle tests (pair, reconnect, unpair/revoke, offline recovery) and end-to-end tests with the exact MCP clients you intend to use.
 - Add automated integration tests with a real MCP client and Android emulator/device.
 - Add encrypted cloud sync separately. This gateway does not sync document content to cloud storage; documents remain on the Android device.
 
