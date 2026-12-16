@@ -70,6 +70,17 @@ const getClient = (req) => {
   const token = bearer(req); if (!token) return null;
   return db.prepare("SELECT * FROM clients WHERE token_hash=? AND revoked_at IS NULL").get(sha(token)) || null;
 };
+const pairingAttempts = new Map();
+function allowPairAttempt(ip) {
+  const now = Date.now();
+  const recent = (pairingAttempts.get(ip) || []).filter((time) => now - time < 10 * 60_000);
+  if (recent.length >= 12) { pairingAttempts.set(ip, recent); return false; }
+  recent.push(now); pairingAttempts.set(ip, recent);
+  if (pairingAttempts.size > 5000) {
+    for (const [key, values] of pairingAttempts) if (!values.some((time) => now - time < 10 * 60_000)) pairingAttempts.delete(key);
+  }
+  return true;
+}
 const liveDevices = new Map();
 const pending = new Map();
 
@@ -147,6 +158,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === "/v1/device/pair" && req.method === "POST") {
+    const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+    if (!allowPairAttempt(ip)) return json(res, 429, { error: "pairing_rate_limit_exceeded" }, { "retry-after": "600" });
     try {
       const body = await readBody(req);
       const code = String(body.code || "").toUpperCase();
