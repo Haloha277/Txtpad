@@ -145,6 +145,18 @@ export async function handleOAuth(req, res, url, context) {
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/oauth/revoke") {
+    try {
+      const form = await readForm(req, 1024 * 1024);
+      const token = form.get("token") || "";
+      if (token) db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL").run(Date.now(), sha(token));
+      res.writeHead(200, { "cache-control": "no-store" }); res.end();
+    } catch (error) {
+      json(res, 400, { error: "invalid_request", error_description: error.message });
+    }
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/oauth/token") {
     try {
       const form = await readForm(req, 1024 * 1024);
