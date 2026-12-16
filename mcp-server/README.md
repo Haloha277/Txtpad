@@ -36,22 +36,7 @@ Vercel Serverless Functions are stateless and terminate between requests, making
 ```text
 mcp-server/
 ├── api/
-│   ├── bridge/
-│   │   ├── commands.ts          # GET  /api/bridge/commands (Android long-poll)
-│   │   ├── heartbeat.ts         # POST /api/bridge/heartbeat
-│   │   ├── pair.ts              # POST /api/bridge/pair
-│   │   ├── responses.ts         # POST /api/bridge/responses
-│   │   └── status.ts            # GET  /api/bridge/status
-│   ├── oauth/
-│   │   ├── authorize.ts         # GET/POST /oauth/authorize (PKCE S256 consent)
-│   │   ├── register.ts          # POST /oauth/register (RFC 7591 DCR)
-│   │   ├── revoke.ts            # POST /oauth/revoke (RFC 7009)
-│   │   └── token.ts             # POST /oauth/token (auth_code + refresh_token)
-│   ├── well-known/
-│   │   ├── oauth-authorization-server.ts  # RFC 8414 metadata
-│   │   └── oauth-protected-resource.ts    # RFC 9728 metadata
-│   ├── health.ts                # GET  /health & /api/health
-│   └── mcp.ts                   # POST/GET/DELETE /mcp (Streamable HTTP)
+│   └── index.ts                 # Single Vercel Function entrypoint for MCP, OAuth, Well-Known & Bridge routes
 ├── docs/
 │   └── android-integration.md   # Full Android client contract & OkHttp/backoff guide
 ├── scripts/

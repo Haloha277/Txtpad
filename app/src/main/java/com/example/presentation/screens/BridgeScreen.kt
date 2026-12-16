@@ -127,38 +127,47 @@ fun McpBridgeScreen(
     }
 
     PastelScreenBackdrop {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .navigationBarsPadding()
                 .widthIn(max = 680.dp)
-                .align(Alignment.TopCenter),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .align(Alignment.TopCenter)
         ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("bridge_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = colors.primaryText)
-                    }
-                    Column {
-                        Text(
-                            "ChatGPT MCP Bridge",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = colors.primaryText
-                        )
-                        Text(
-                            "Outbound-only sync · Notes remain on device",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.secondaryText
-                        )
-                    }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("bridge_back_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = colors.primaryText)
+                }
+                Column {
+                    Text(
+                        "ChatGPT MCP Bridge",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colors.primaryText
+                    )
+                    Text(
+                        "Outbound-only sync · Notes remain on device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.secondaryText
+                    )
                 }
             }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
 
             // Live Status Hero Card
             item {
@@ -448,4 +457,5 @@ fun McpBridgeScreen(
             }
         }
     }
+}
 }

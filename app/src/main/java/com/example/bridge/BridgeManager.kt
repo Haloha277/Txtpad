@@ -72,7 +72,11 @@ class BridgeManager(
         }.onFailure { err ->
             store.updateRuntimeStatus {
                 it.copy(
-                    connectionState = BridgeConnectionState.ERROR,
+                    connectionState = if (snapshot.isPaired) {
+                        BridgeConnectionState.ERROR
+                    } else {
+                        BridgeConnectionState.UNPAIRED
+                    },
                     lastErrorMessage = err.message
                 )
             }
