@@ -158,7 +158,6 @@ private fun TxtPadRootApp(
     var mcpToken by remember { mutableStateOf("") }
     var mcpWriteAccess by remember { mutableStateOf(appContainer.mcpServer.isWriteAccessEnabled()) }
     var remoteGatewayUrl by remember { mutableStateOf("") }
-    var remotePairingCode by remember { mutableStateOf("") }
     var remoteMcpConnected by remember { mutableStateOf(appContainer.remoteMcpRelay.isConnected()) }
 
     // SAF Activity Launchers
@@ -725,15 +724,12 @@ private fun TxtPadRootApp(
                             },
                             remoteMcpConnected = remoteMcpConnected,
                             remoteGatewayUrl = remoteGatewayUrl,
-                            remotePairingCode = remotePairingCode,
                             onRemoteGatewayUrlChange = { remoteGatewayUrl = it },
-                            onRemotePairingCodeChange = { remotePairingCode = it },
                             onPairRemoteMcp = {
                                 scope.launch {
-                                    val result = appContainer.remoteMcpRelay.pair(remoteGatewayUrl, remotePairingCode)
+                                    val result = appContainer.remoteMcpRelay.pair(remoteGatewayUrl)
                                     result.fold(
                                         onSuccess = {
-                                            remotePairingCode = ""
                                             snackbarHostState.showSnackbar("TxtPad paired with remote gateway.")
                                         },
                                         onFailure = { snackbarHostState.showSnackbar(it.message ?: "Pairing failed.") }
