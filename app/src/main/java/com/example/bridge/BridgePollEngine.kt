@@ -12,15 +12,14 @@ import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /**
- * Coordinates the outbound HTTPS long-poll loop safely in a supervised IO coroutine scope.
- * Shared by both BridgeSyncService (when foreground service is active) and BridgeManager
- * (as an immediate, crash-proof in-app fallback if OEM/OS restricts foreground services).
+ * Coordinates the outbound HTTPS long-poll loop safely in a supervised IO coroutine scope
+ * owned by TxtPadApplication / BridgeManager.
  */
 class BridgePollEngine(
     private val store: BridgePreferencesStore,
     private val apiClient: BridgeApiClient,
     private val executor: RemoteBridgeExecutor,
-    private val onShouldStopService: () -> Unit
+    private val onShouldStopService: () -> Unit = {}
 ) {
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler

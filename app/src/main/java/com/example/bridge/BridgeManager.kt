@@ -1,12 +1,10 @@
 package com.example.bridge
 
-import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 class BridgeManager(
-    private val context: Context,
     private val store: BridgePreferencesStore,
     private val apiClient: BridgeApiClient,
     private val executor: RemoteBridgeExecutor
@@ -17,8 +15,7 @@ class BridgeManager(
     private val pollEngine = BridgePollEngine(
         store = store,
         apiClient = apiClient,
-        executor = executor,
-        onShouldStopService = { BridgeSyncService.stop(context) }
+        executor = executor
     )
 
     suspend fun getSnapshot(): BridgeStoredConfig = store.getSnapshot()
@@ -28,10 +25,9 @@ class BridgeManager(
     }
 
     suspend fun syncServiceWithStoredPreference() {
-        val snapshot = store.getSnapshot()
+        val snapshot = runCatching { store.getSnapshot() }.getOrNull() ?: return
         if (snapshot.bridgeEnabled && snapshot.isPaired) {
             pollEngine.ensurePolling()
-            BridgeSyncService.start(context)
         } else {
             pollEngine.stopPolling()
             store.updateRuntimeStatus {
@@ -98,38 +94,35 @@ class BridgeManager(
     }
 
     suspend fun setBridgeEnabled(enabled: Boolean): Result<Unit> {
-        val snapshot = store.getSnapshot()
-        if (enabled && !snapshot.isPaired) {
-            return Result.failure(IllegalStateException("Pair this device with your MCP Server URL first."))
-        }
-        store.setBridgeEnabled(enabled)
-        if (enabled) {
-            store.updateRuntimeStatus {
-                it.copy(connectionState = BridgeConnectionState.CONNECTING, lastErrorMessage = null)
+        return runCatching {
+            val snapshot = store.getSnapshot()
+            if (enabled && !snapshot.isPaired) {
+                throw IllegalStateException("Pair this device with your MCP Server URL first.")
             }
-            // Start in-app polling immediately, then request Foreground Service for background persistence.
-            pollEngine.ensurePolling()
-            BridgeSyncService.start(context)
-        } else {
-            pollEngine.stopPolling()
-            BridgeSyncService.stop(context)
-            store.updateRuntimeStatus {
-                it.copy(
-                    connectionState = if (snapshot.isPaired) {
-                        BridgeConnectionState.DISCONNECTED
-                    } else {
-                        BridgeConnectionState.UNPAIRED
-                    },
-                    lastErrorMessage = null
-                )
+            store.setBridgeEnabled(enabled)
+            if (enabled) {
+                store.updateRuntimeStatus {
+                    it.copy(connectionState = BridgeConnectionState.CONNECTING, lastErrorMessage = null)
+                }
+                pollEngine.ensurePolling()
+            } else {
+                pollEngine.stopPolling()
+                store.updateRuntimeStatus {
+                    it.copy(
+                        connectionState = if (snapshot.isPaired) {
+                            BridgeConnectionState.DISCONNECTED
+                        } else {
+                            BridgeConnectionState.UNPAIRED
+                        },
+                        lastErrorMessage = null
+                    )
+                }
             }
         }
-        return Result.success(Unit)
     }
 
     suspend fun unpairDevice() {
         pollEngine.stopPolling()
-        BridgeSyncService.stop(context)
         store.clearPairing()
     }
 }

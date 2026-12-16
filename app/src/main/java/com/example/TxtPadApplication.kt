@@ -9,6 +9,7 @@ import com.example.bridge.RepositoryBridgeDocumentGateway
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.TxtPadDatabase
 import com.example.data.repository.TxtPadRepository
+import com.example.security.CrashLogger
 import com.example.security.KeystoreCryptoManager
 import com.example.storage.SafStorageManager
 import com.example.work.DraftCleanupWorker
@@ -36,7 +37,7 @@ class AppContainer(application: Application) {
         RemoteBridgeExecutor(RepositoryBridgeDocumentGateway(repository))
     }
     val bridgeManager: BridgeManager by lazy {
-        BridgeManager(application, bridgePreferencesStore, bridgeApiClient, remoteBridgeExecutor)
+        BridgeManager(bridgePreferencesStore, bridgeApiClient, remoteBridgeExecutor)
     }
 }
 
@@ -46,6 +47,7 @@ class TxtPadApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLogger.install(this)
         container = AppContainer(this)
         DraftCleanupWorker.schedule(this)
     }

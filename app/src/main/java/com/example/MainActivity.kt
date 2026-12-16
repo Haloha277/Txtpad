@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -95,6 +96,14 @@ class MainActivity : FragmentActivity() {
                     onShareDocument = { doc -> shareDocument(appContainer, mainViewModel, doc) }
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val appContainer = (application as? TxtPadApplication)?.container ?: return
+        lifecycleScope.launch {
+            runCatching { appContainer.bridgeManager.syncServiceWithStoredPreference() }
         }
     }
 

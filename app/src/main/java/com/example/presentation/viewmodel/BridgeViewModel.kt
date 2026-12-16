@@ -9,7 +9,6 @@ import com.example.bridge.BridgeStoredConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -30,29 +29,17 @@ class BridgeViewModel(
 ) : ViewModel() {
 
     private val formInputs = MutableStateFlow(FormDraft())
-    private var initializedFromStorage = false
 
     val uiState: StateFlow<BridgeUiState> = combine(
         bridgeManager.configFlow,
         bridgeManager.runtimeStatus,
         formInputs
     ) { stored, runtime, draft ->
-        if (!initializedFromStorage && (stored.serverUrl.isNotBlank() || stored.userId.isNotBlank())) {
-            initializedFromStorage = true
-            if (draft.serverUrl.isBlank() && stored.serverUrl.isNotBlank()) {
-                formInputs.update {
-                    it.copy(
-                        serverUrl = stored.serverUrl,
-                        userId = stored.userId
-                    )
-                }
-            }
-        }
         BridgeUiState(
             storedConfig = stored,
             runtimeStatus = runtime,
-            serverUrlInput = draft.serverUrl.ifBlank { stored.serverUrl },
-            userIdInput = draft.userId.ifBlank { stored.userId },
+            serverUrlInput = if (draft.urlTouched) draft.serverUrl else stored.serverUrl,
+            userIdInput = if (draft.userTouched) draft.userId else stored.userId,
             isPairing = draft.isPairing,
             statusBanner = draft.statusBanner,
             errorMessage = draft.errorMessage ?: runtime.lastErrorMessage
@@ -65,23 +52,28 @@ class BridgeViewModel(
 
     init {
         viewModelScope.launch {
-            val snap = bridgeManager.getSnapshot()
-            formInputs.update {
-                it.copy(
-                    serverUrl = snap.serverUrl,
-                    userId = snap.userId
-                )
-            }
-            initializedFromStorage = true
+            runCatching { bridgeManager.getSnapshot() }
+                .onSuccess { snap ->
+                    formInputs.update {
+                        it.copy(
+                            serverUrl = if (it.urlTouched) it.serverUrl else snap.serverUrl,
+                            userId = if (it.userTouched) it.userId else snap.userId
+                        )
+                    }
+                }
         }
     }
 
     fun onServerUrlChange(value: String) {
-        formInputs.update { it.copy(serverUrl = value, errorMessage = null, statusBanner = null) }
+        formInputs.update {
+            it.copy(serverUrl = value, urlTouched = true, errorMessage = null, statusBanner = null)
+        }
     }
 
     fun onUserIdChange(value: String) {
-        formInputs.update { it.copy(userId = value, errorMessage = null, statusBanner = null) }
+        formInputs.update {
+            it.copy(userId = value, userTouched = true, errorMessage = null, statusBanner = null)
+        }
     }
 
     fun pairDevice() {
@@ -89,13 +81,16 @@ class BridgeViewModel(
         val currentUser = uiState.value.userIdInput
         viewModelScope.launch {
             formInputs.update { it.copy(isPairing = true, errorMessage = null, statusBanner = null) }
-            bridgeManager.pairDevice(currentUrl, currentUser)
+            runCatching { bridgeManager.pairDevice(currentUrl, currentUser) }
+                .getOrElse { Result.failure(it) }
                 .onSuccess { res ->
                     formInputs.update {
                         it.copy(
                             isPairing = false,
                             serverUrl = currentUrl.trim().trimEnd('/'),
                             userId = res.device.userId,
+                            urlTouched = false,
+                            userTouched = false,
                             statusBanner = "Device paired! Toggle Remote Bridge ON to accept ChatGPT commands."
                         )
                     }
@@ -114,12 +109,13 @@ class BridgeViewModel(
     fun toggleBridgeEnabled(enabled: Boolean) {
         viewModelScope.launch {
             formInputs.update { it.copy(errorMessage = null, statusBanner = null) }
-            bridgeManager.setBridgeEnabled(enabled)
+            runCatching { bridgeManager.setBridgeEnabled(enabled) }
+                .getOrElse { Result.failure(it) }
                 .onSuccess {
                     formInputs.update {
                         it.copy(
                             statusBanner = if (enabled) {
-                                "Remote Bridge started. ChatGPT can now reach your local notes."
+                                "Remote Bridge started. ChatGPT can now reach your local notes while TxtPad is active."
                             } else {
                                 "Remote Bridge paused. Device is offline."
                             }
@@ -136,7 +132,7 @@ class BridgeViewModel(
 
     fun unpairDevice() {
         viewModelScope.launch {
-            bridgeManager.unpairDevice()
+            runCatching { bridgeManager.unpairDevice() }
             formInputs.update {
                 it.copy(
                     statusBanner = "Device unpaired and local bridge token removed.",
@@ -153,6 +149,8 @@ class BridgeViewModel(
     private data class FormDraft(
         val serverUrl: String = "",
         val userId: String = "txtpad-default-user",
+        val urlTouched: Boolean = false,
+        val userTouched: Boolean = false,
         val isPairing: Boolean = false,
         val statusBanner: String? = null,
         val errorMessage: String? = null
