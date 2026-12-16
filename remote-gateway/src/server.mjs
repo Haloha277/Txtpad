@@ -108,7 +108,7 @@ const server = http.createServer(async (req, res) => {
     if (!requireAdmin(req)) return json(res, 401, { error: "unauthorized" });
     try {
       const body = await readBody(req);
-      const code = randomToken(6).toUpperCase().replace(/[-_]/g, "").slice(0, 8);
+      const code = crypto.randomBytes(4).toString("hex").toUpperCase();
       const expiresAt = Date.now() + 5 * 60_000;
       db.prepare("INSERT INTO pairing_codes(code_hash,label,expires_at) VALUES(?,?,?)").run(sha(code), String(body.label || "TxtPad device").slice(0, 80), expiresAt);
       return json(res, 201, { code, expires_at: new Date(expiresAt).toISOString(), instructions: "Enter this one-time code in the TxtPad Remote MCP pairing screen. It expires in five minutes." });
@@ -124,12 +124,15 @@ const server = http.createServer(async (req, res) => {
     if (!requireAdmin(req)) return json(res, 401, { error: "unauthorized" });
     try {
       const body = await readBody(req);
+      const deviceId = String(body.device_id || "");
+      const device = db.prepare("SELECT id FROM devices WHERE id=? AND revoked_at IS NULL").get(deviceId);
+      if (!device) return json(res, 400, { error: "valid_device_id_required" });
       const token = randomToken(32); const id = crypto.randomUUID();
       const scopes = Array.isArray(body.scopes) ? body.scopes.filter(s => ["documents:read", "documents:write"].includes(s)) : ["documents:read"];
       if (!scopes.includes("documents:read")) scopes.push("documents:read");
-      db.prepare("INSERT INTO clients(id,label,token_hash,scopes,created_at) VALUES(?,?,?,?,?)")
-        .run(id, String(body.label || "MCP client").slice(0, 80), sha(token), JSON.stringify(scopes), Date.now());
-      return json(res, 201, { id, label: body.label || "MCP client", token, scopes, warning: "Store this token securely. It is shown only once." });
+      db.prepare("INSERT INTO clients(id,label,token_hash,device_id,scopes,created_at) VALUES(?,?,?,?,?,?)")
+        .run(id, String(body.label || "MCP client").slice(0, 80), sha(token), deviceId, JSON.stringify(scopes), Date.now());
+      return json(res, 201, { id, label: body.label || "MCP client", device_id: deviceId, token, scopes, warning: "Store this token securely. It is shown only once." });
     } catch (e) { return json(res, 400, { error: e.message }); }
   }
 
