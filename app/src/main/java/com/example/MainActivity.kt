@@ -153,6 +153,27 @@ private fun TxtPadRootApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    var notificationPermissionRequested by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                if (granted) "Notification permission granted. Tap Pair & connect again."
+                else "Permission denied. You can still connect, but Android may hide the service notification."
+            )
+        }
+    }
+    fun ensureNotificationPermissionBeforeConnect(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            notificationPermissionRequested
+        ) return true
+        notificationPermissionRequested = true
+        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        return false
+    }
 
     val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val documents by mainViewModel.documents.collectAsStateWithLifecycle()
@@ -760,6 +781,7 @@ private fun TxtPadRootApp(
                             remoteGatewayUrl = remoteGatewayUrl,
                             onRemoteGatewayUrlChange = { remoteGatewayUrl = it },
                             onPairRemoteMcp = {
+                                if (!ensureNotificationPermissionBeforeConnect()) return@SettingsScreen
                                 scope.launch {
                                     val result = appContainer.remoteMcpRelay.pair(remoteGatewayUrl)
                                     result.fold(
@@ -779,6 +801,7 @@ private fun TxtPadRootApp(
                                 }
                             },
                             onToggleRemoteMcp = {
+                                if (!remoteMcpConnected && !ensureNotificationPermissionBeforeConnect()) return@SettingsScreen
                                 if (remoteMcpConnected) {
                                     context.startService(
                                         Intent(context, RemoteMcpForegroundService::class.java)
