@@ -25,7 +25,7 @@ export async function handleOAuth(req, res, url, context) {
     token_endpoint: publicBaseUrl + "/oauth/token",
     registration_endpoint: publicBaseUrl + "/oauth/register",
     response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
     scopes_supported: ["documents:read", "documents:write"]
@@ -151,7 +151,11 @@ export async function handleOAuth(req, res, url, context) {
     try {
       const form = await readForm(req, 1024 * 1024);
       const token = form.get("token") || "";
-      if (token) db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL").run(Date.now(), sha(token));
+      if (token) {
+        const now = Date.now();
+        db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL").run(now, sha(token));
+        db.prepare("UPDATE oauth_refresh_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL").run(now, sha(token));
+      }
       res.writeHead(200, { "cache-control": "no-store" }); res.end();
     } catch (error) {
       json(res, 400, { error: "invalid_request", error_description: error.message });
@@ -162,30 +166,54 @@ export async function handleOAuth(req, res, url, context) {
   if (req.method === "POST" && url.pathname === "/oauth/token") {
     try {
       const form = await readForm(req, 1024 * 1024);
-      if (form.get("grant_type") !== "authorization_code") {
+      const grantType = form.get("grant_type") || "";
+      const clientId = form.get("client_id") || "";
+      let deviceId = "";
+      let scopes = [];
+      if (grantType === "authorization_code") {
+        const code = form.get("code") || "";
+        const redirectUri = form.get("redirect_uri") || "";
+        const verifier = form.get("code_verifier") || "";
+        if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
+          json(res, 400, { error: "invalid_grant" }); return true;
+        }
+        const row = db.prepare("SELECT * FROM oauth_codes WHERE code_hash=? AND client_id=? AND redirect_uri=? AND used_at IS NULL AND expires_at>?")
+          .get(sha(code), clientId, redirectUri, Date.now());
+        if (!row) { json(res, 400, { error: "invalid_grant" }); return true; }
+        const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+        if (!constantTimeEqual(challenge, row.code_challenge)) {
+          json(res, 400, { error: "invalid_grant" }); return true;
+        }
+        const consumed = db.prepare("UPDATE oauth_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?")
+          .run(Date.now(), sha(code), Date.now());
+        if (consumed.changes !== 1) { json(res, 400, { error: "invalid_grant" }); return true; }
+        deviceId = row.device_id;
+        scopes = JSON.parse(row.scopes);
+      } else if (grantType === "refresh_token") {
+        const refreshToken = form.get("refresh_token") || "";
+        const row = db.prepare("SELECT * FROM oauth_refresh_tokens WHERE token_hash=? AND client_id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>?")
+          .get(sha(refreshToken), clientId, Date.now());
+        if (!row) { json(res, 400, { error: "invalid_grant" }); return true; }
+        const consumed = db.prepare("UPDATE oauth_refresh_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>?")
+          .run(Date.now(), sha(refreshToken), Date.now());
+        if (consumed.changes !== 1) { json(res, 400, { error: "invalid_grant" }); return true; }
+        deviceId = row.device_id;
+        scopes = JSON.parse(row.scopes);
+      } else {
         json(res, 400, { error: "unsupported_grant_type" }); return true;
       }
-      const clientId = form.get("client_id") || "";
-      const code = form.get("code") || "";
-      const redirectUri = form.get("redirect_uri") || "";
-      const verifier = form.get("code_verifier") || "";
-      if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
-        json(res, 400, { error: "invalid_grant" }); return true;
-      }
-      const row = db.prepare("SELECT * FROM oauth_codes WHERE code_hash=? AND client_id=? AND redirect_uri=? AND used_at IS NULL AND expires_at>?")
-        .get(sha(code), clientId, redirectUri, Date.now());
-      if (!row) { json(res, 400, { error: "invalid_grant" }); return true; }
-      const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-      if (!constantTimeEqual(challenge, row.code_challenge)) {
-        json(res, 400, { error: "invalid_grant" }); return true;
-      }
-      db.prepare("UPDATE oauth_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL").run(Date.now(), sha(code));
+      const device = db.prepare("SELECT id FROM devices WHERE id=? AND revoked_at IS NULL").get(deviceId);
+      if (!device) { json(res, 400, { error: "invalid_grant" }); return true; }
       const accessToken = randomToken(32);
+      const refreshToken = randomToken(48);
+      const now = Date.now();
       db.prepare("INSERT INTO oauth_tokens(token_hash,client_id,device_id,scopes,expires_at) VALUES(?,?,?,?,?)")
-        .run(sha(accessToken), clientId, row.device_id, row.scopes, Date.now() + 3600000);
+        .run(sha(accessToken), clientId, deviceId, JSON.stringify(scopes), now + 3600000);
+      db.prepare("INSERT INTO oauth_refresh_tokens(token_hash,client_id,device_id,scopes,expires_at) VALUES(?,?,?,?,?)")
+        .run(sha(refreshToken), clientId, deviceId, JSON.stringify(scopes), now + 30 * 24 * 3600000);
       json(res, 200, {
-        access_token: accessToken, token_type: "Bearer", expires_in: 3600,
-        scope: JSON.parse(row.scopes).join(" ")
+        access_token: accessToken, refresh_token: refreshToken, token_type: "Bearer",
+        expires_in: 3600, scope: scopes.join(" ")
       });
     } catch (error) {
       json(res, 400, { error: "invalid_token_request", error_description: error.message });
