@@ -80,7 +80,14 @@ fun SettingsScreen(
     mcpToken: String,
     mcpWriteAccess: Boolean,
     onToggleMcpServer: () -> Unit,
-    onToggleMcpWriteAccess: (Boolean) -> Unit
+    onToggleMcpWriteAccess: (Boolean) -> Unit,
+    remoteMcpConnected: Boolean,
+    remoteGatewayUrl: String,
+    remotePairingCode: String,
+    onRemoteGatewayUrlChange: (String) -> Unit,
+    onRemotePairingCodeChange: (String) -> Unit,
+    onPairRemoteMcp: () -> Unit,
+    onToggleRemoteMcp: () -> Unit
 ) {
     val colors = LocalTxtPadColors.current
     PastelScreenBackdrop {
@@ -196,6 +203,32 @@ fun SettingsScreen(
             item {
                 SettingsGroupCard(title = "AI Integration · MCP") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Universal Remote Connection", fontWeight = FontWeight.SemiBold, color = colors.primaryText)
+                        Text(
+                            if (remoteMcpConnected) "Connected to the secure gateway" else "Pair this device to let remote MCP clients reach TxtPad without opening a port on your phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.secondaryText
+                        )
+                        OutlinedTextField(
+                            value = remoteGatewayUrl,
+                            onValueChange = onRemoteGatewayUrlChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Gateway HTTPS URL") },
+                            placeholder = { Text("https://your-gateway.example") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = remotePairingCode,
+                            onValueChange = onRemotePairingCodeChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("One-time pairing code") },
+                            singleLine = true
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = onPairRemoteMcp, enabled = !remoteMcpConnected) { Text("Pair device") }
+                            OutlinedButton(onClick = onToggleRemoteMcp) { Text(if (remoteMcpConnected) "Disconnect" else "Connect relay") }
+                        }
+                        HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
                         Text(
                             "Connect compatible AI clients to your TxtPad documents through the Model Context Protocol.",
                             style = MaterialTheme.typography.bodySmall,
