@@ -157,6 +157,9 @@ private fun TxtPadRootApp(
     var mcpEndpoint by remember { mutableStateOf("") }
     var mcpToken by remember { mutableStateOf("") }
     var mcpWriteAccess by remember { mutableStateOf(appContainer.mcpServer.isWriteAccessEnabled()) }
+    var remoteGatewayUrl by remember { mutableStateOf("") }
+    var remotePairingCode by remember { mutableStateOf("") }
+    var remoteMcpConnected by remember { mutableStateOf(appContainer.remoteMcpRelay.isConnected()) }
 
     // SAF Activity Launchers
     var pendingExportDocId by remember { mutableStateOf<String?>(null) }
@@ -719,8 +722,42 @@ private fun TxtPadRootApp(
                             onToggleMcpWriteAccess = { enabled ->
                                 appContainer.mcpServer.setWriteAccessEnabled(enabled)
                                 mcpWriteAccess = enabled
-                            }
-                        )
+                            },
+                            remoteMcpConnected = remoteMcpConnected,
+                            remoteGatewayUrl = remoteGatewayUrl,
+                            remotePairingCode = remotePairingCode,
+                            onRemoteGatewayUrlChange = { remoteGatewayUrl = it },
+                            onRemotePairingCodeChange = { remotePairingCode = it },
+                            onPairRemoteMcp = {
+                                scope.launch {
+                                    val result = appContainer.remoteMcpRelay.pair(remoteGatewayUrl, remotePairingCode)
+                                    result.fold(
+                                        onSuccess = {
+                                            remotePairingCode = ""
+                                            snackbarHostState.showSnackbar("TxtPad paired with remote gateway.")
+                                        },
+                                        onFailure = { snackbarHostState.showSnackbar(it.message ?: "Pairing failed.") }
+                                    )
+                                }
+                            },
+                            onToggleRemoteMcp = {
+                                if (remoteMcpConnected) {
+                                    appContainer.remoteMcpRelay.disconnect()
+                                    remoteMcpConnected = false
+                                } else {
+                                    try {
+                                        if (!mcpRunning) {
+                                            mcpEndpoint = appContainer.mcpServer.start()
+                                            mcpToken = appContainer.mcpServer.getAccessToken().orEmpty()
+                                            mcpRunning = true
+                                        }
+                                        appContainer.remoteMcpRelay.connect(mcpEndpoint, mcpToken)
+                                        remoteMcpConnected = true
+                                    } catch (error: Exception) {
+                                        scope.launch { snackbarHostState.showSnackbar(error.message ?: "Unable to connect remote relay.") }
+                                    }
+                                }
+                            }                        )
                     }
 
                     composable<TxtPadRoute.ThemeCustomization> {
