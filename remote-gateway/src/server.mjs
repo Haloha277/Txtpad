@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { WebSocketServer, WebSocket } from "ws";
+import { handleOAuth } from "./oauth.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
@@ -43,6 +44,18 @@ CREATE TABLE IF NOT EXISTS pairing_codes (
   code_hash TEXT PRIMARY KEY, label TEXT NOT NULL, expires_at INTEGER NOT NULL,
   used_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id TEXT PRIMARY KEY, redirect_uris TEXT NOT NULL, client_name TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL,
+  code_challenge TEXT NOT NULL, device_id TEXT NOT NULL, scopes TEXT NOT NULL,
+  expires_at INTEGER NOT NULL, used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, device_id TEXT NOT NULL,
+  scopes TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
   FOREIGN KEY(client_id) REFERENCES clients(id)
@@ -68,7 +81,9 @@ const bearer = (req) => {
 const requireAdmin = (req) => constantTimeEqual(bearer(req), ADMIN_API_KEY);
 const getClient = (req) => {
   const token = bearer(req); if (!token) return null;
-  return db.prepare("SELECT * FROM clients WHERE token_hash=? AND revoked_at IS NULL").get(sha(token)) || null;
+  const grant = db.prepare("SELECT client_id AS id, device_id, scopes FROM oauth_tokens WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?").get(sha(token), Date.now());
+  if (grant) return grant;
+  return db.prepare("SELECT id, device_id, scopes FROM clients WHERE token_hash=? AND revoked_at IS NULL").get(sha(token)) || null;
 };
 const pairingAttempts = new Map();
 function allowPairAttempt(ip) {
@@ -117,6 +132,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/healthz") return json(res, 200, { ok: true, service: "txtpad-remote-mcp-gateway", version: "0.1.0" });
   if (req.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource") return json(res, 200, metadata);
   if (req.method === "GET" && url.pathname === "/.well-known/oauth-protected-resource/mcp") return json(res, 200, metadata);
+  if (await handleOAuth(req, res, url, {
+    db, liveDevices, publicBaseUrl: PUBLIC_BASE_URL, randomToken, sha, constantTimeEqual, json, readJsonBody: readBody
+  })) return;
 
   if (url.pathname === "/v1/admin/pairing-codes" && req.method === "POST") {
     if (!requireAdmin(req)) return json(res, 401, { error: "unauthorized" });
