@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 CREATE TABLE IF NOT EXISTS clients (
   id TEXT PRIMARY KEY, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-  scopes TEXT NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER
+  device_id TEXT, scopes TEXT NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS pairing_codes (
   code_hash TEXT PRIMARY KEY, label TEXT NOT NULL, expires_at INTEGER NOT NULL,
@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   FOREIGN KEY(client_id) REFERENCES clients(id)
 );
 `);
+const clientColumns = db.prepare("PRAGMA table_info(clients)").all().map((column) => column.name);
+if (!clientColumns.includes("device_id")) db.exec("ALTER TABLE clients ADD COLUMN device_id TEXT");
+
 
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers });
